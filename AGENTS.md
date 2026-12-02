@@ -9,7 +9,7 @@
 - **Backend:** Python, FastAPI, Requests (`Dockerfile.backend`)
 - **Frontend:** JavaScript, React (`Dockerfile.frontend`)
 - **Vector DB:** Qdrant в отдельном Docker-контейнере (`qdrant:6333`)
-- **LLM / Embeddings:** Ollama, запущенная на хост-машине вне Docker (`host.docker.internal:11434`)
+- **LLM / Embeddings:** Ollama, запущенная на хост-машине вне Docker (`host.docker.internal:11434`). Модель для векторизации (embeddings): строго **`nomic-v1.5-f16:latest`** (размерность вектора: `768`, метрика расстояния в Qdrant: `Cosine`).
 - **Reverse Proxy:** Nginx (`nginx.conf`) — маршрутизирует `/` на frontend и `/api` на backend
 - **Оркестрация:** Docker Compose (`docker-compose.yml`)
 
@@ -31,9 +31,11 @@
 5. **Инкрементальная индексация:** обновления документов должны обрабатываться инкрементально, без полной пересборки коллекции в Qdrant.
 6. **Read-only доступ к документам (ADR-006):** директория `/data/md` с хоста монтируется в контейнер `backend` как `/md` строго в режиме `read-only` (`:ro`). Запрещено писать или модифицировать файлы в `/md` из кода.
 7. **Конфигурация в YAML (ADR-005):** настройки подключений хранить в `backend/config.yaml` (не переводить на `.env` без отдельного ADR).
+8. **Модель эмбеддингов:** Для векторизации в Ollama (`/api/embeddings` или `/api/embed`) использовать строго модель **`nomic-v1.5-f16:latest`** (размерность `768`), заданную в `backend/config.yaml`, без хардкода имени модели в `.py` файлах.
 
 ## Команды разработки и запуска
-- Запуск всей системы: `docker-compose up --build`
+- Проверка конфига Compose: `docker-compose config`
+- Запуск всей системы (строго в фоне `-d`): `docker-compose up -d --build`
 - Проверка логов сервисов: `docker-compose logs -f backend`
 - Фронтенд (локально): `cd frontend && npm install && npm run dev`
 - *(При добавлении тестов и линтеров — дописать сюда актуальные команды `pytest` / `ruff` / `npm test`)*

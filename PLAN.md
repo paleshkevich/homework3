@@ -25,7 +25,7 @@ graph TD
 - Бэкенд: Python, FastAPI, Requests
 - Фронтенд: JavaScript, React
 - Векторное хранилище: Qdrant (Docker)
-- Эмбеддинги: Ollama (локально)
+- Эмбеддинги: Ollama (локально, модель `nomic-v1.5-f16:latest`, размерность `768`)
 - Деплой: Docker, Docker Compose
 - Прокси: Nginx
 
