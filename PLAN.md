@@ -38,7 +38,7 @@ graph TD
 - Папка `/data/md` на хосте монтируется в контейнер backend как `/md` с правами `read-only`
 
 ### 3. Пошаговый план реализации
-[Шаг 1 | Исполнитель: fast-coder]: Настроить Docker-окружение
+[Шаг 1 | Исполнитель: deep-coder]: Настроить Docker-окружение
 - **Файлы**: `docker-compose.yml`, `Dockerfile.backend`, `Dockerfile.frontend`, `nginx.conf`
 - **Ключевая логика**: Запуск Qdrant, бэкенда, фронтенда и Nginx в изолированных контейнерах.
 
