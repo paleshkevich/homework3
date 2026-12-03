@@ -1,0 +1,6 @@
+ollama:
+  model: nomic-v1.5-f16:latest
+  host: host.docker.internal:11434
+qdrant:
+  host: qdrant:6333
+  port: 6333
