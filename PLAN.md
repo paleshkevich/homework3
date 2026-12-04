@@ -83,8 +83,8 @@ OLLAMA_LLM_MODEL=             # переопределяет ollama.llm_model
 - **[Шаг 6 | Исполнитель: fast-coder]**: Compose и Nginx
   - **Файл:** `docker-compose.yml`, `nginx.conf`
   - **Детали:** см. список файлов.
-- **[Шаг 7 | Исполнитель: fast-coder]**: Документация
-  - **Файл:** `docs/ai/ADR-007..009`, `docs/ai/ADR-006-...md`, `DECISIONS.md`, `AGENTS.md`, `docs/ai/architecture.md`, `PLAN.md`
+- **[Шаг 7 | Исполнитель: architect]**: Документация
+  - **Файл:** `docs/ai/ADR-007..009`, `docs/ai/ADR-006-...md`, `DECISIONS.md`, `AGENTS.md`, `docs/ai/architecture.md`
   - **Детали:** нумерацию ADR сверить с существующими файлами; зафиксировать перенос, монтирование и env.
 
 ## 4. Критерии приемки и проверки
