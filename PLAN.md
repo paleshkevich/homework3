@@ -64,25 +64,32 @@ OLLAMA_LLM_MODEL=             # переопределяет ollama.llm_model
 
 ## 3. Пошаговый план реализации
 - **[Шаг 1 | Исполнитель: architect]**: Документация — ✅ ВЫПОЛНЕНО 2026-12-06, ПРОПУСТИТЬ (оркестратору не запускать)
+  - **Статус:** DONE
   - **Файл:** `docs/ai/ADR-007..009`, `docs/ai/ADR-006-...md`, `DECISIONS.md`, `AGENTS.md`, `docs/ai/architecture.md`
   - **Детали:** нумерацию ADR сверить с существующими файлами; зафиксировать перенос, монтирование и env.
   - **Статус:** выполнено. Созданы `docs/ai/ADR-007-перенос-parser-и-vector_db-в-backend.md`, `docs/ai/ADR-008-монтирование-data-md-через-переменную-окружения.md`, `docs/ai/ADR-009-env-файлы-и-переменные-окружения.md`; ADR-006 помечен «Заменено ADR-008»; обновлены `DECISIONS.md`, `AGENTS.md`, `docs/ai/architecture.md`. Следующий шаг — Шаг 2.
 - **[Шаг 2 | Исполнитель: fast-coder]**: Перенос и инфраструктура
+  - **Статус:** TODO 
   - **Файл:** `backend/` (перенос `parser/`, `vector_db/`), `backend/requirements.txt`, `backend/Dockerfile.backend`
   - **Детали:** `git mv`; импорты относительно `/app`; `CMD uvicorn main:app --host 0.0.0.0 --port 8000`.
 - **[Шаг 3 | Исполнитель: fast-coder]**: Конфиг и env
+  - **Статус:** TODO
   - **Файл:** `backend/settings.py`, `backend/config.yaml`, `.env.example`, `.gitignore`
   - **Детали:** `load_settings() -> Settings` (dataclass), `CONFIG_PATH` с дефолтом `/app/config.yaml`; env `OLLAMA_LLM_MODEL` переопределяет `llm_model`; ошибка при отсутствии обязательных ключей.
 - **[Шаг 4 | Исполнитель: deep-coder]**: Парсер
+  - **Статус:** TODO
   - **Файл:** `backend/parser/metadata.py`, `backend/parser/chunker.py`
   - **Детали:** `chunk_file(path: str, text: str) -> list[Chunk]`; Chunk = {content, header, chunk_idx}; строки `#` внутри fenced-блоков не заголовки; лимит размера чанка с разбиением по абзацам.
 - **[Шаг 5 | Исполнитель: deep-coder]**: Индексатор
+  - **Статус:** TODO
   - **Файл:** `backend/vector_db/indexer.py`
   - **Детали:** `ensure_collection()`, `embed(texts) -> list[list[float]]`, `index_directory(root) -> IndexReport`, `delete_file(path)`, `search(vector, limit)`; 3 ретрая Ollama, батчи по 32; `/data/md` только на чтение.
 - **[Шаг 6 | Исполнитель: fast-coder]**: API
+  - **Статус:** TODO
   - **Файл:** `backend/main.py`, `backend/routes.py`, `backend/models/schemas.py`
   - **Детали:** эндпоинты по контракту; `/api/ask` собирает промпт из top-k чанков и вызывает Ollama `/api/generate` (`stream: false`) с `llm_model`; блокировка параллельного `/api/index`.
 - **[Шаг 7 | Исполнитель: fast-coder]**: Compose и Nginx
+  - **Статус:** TODO
   - **Файл:** `docker-compose.yml`, `nginx.conf`
   - **Детали:** см. список файлов.
 
