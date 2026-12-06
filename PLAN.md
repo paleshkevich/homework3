@@ -39,6 +39,10 @@ OLLAMA_LLM_MODEL=             # переопределяет ollama.llm_model
 - Правила: имя модели эмбеддингов только в `config.yaml`; пути контейнера (`/data/md`, `qdrant:6333`, `host.docker.internal:11434`) в `.env` не выносятся; секретов в проекте нет; приоритет для `llm_model`: env `OLLAMA_LLM_MODEL` > `config.yaml`. Загрузчик режет `host:port`, чтобы не дублировать порт.
 
 **Список файлов:**
+- `[CREATE] docs/ai/ADR-007-перенос-parser-и-vector_db-в-backend.md`
+- `[CREATE] docs/ai/ADR-008-монтирование-data-md-через-переменную-окружения.md` - заменяет ADR-006: внутри контейнера `/data/md:ro`, на хосте любой путь через `MD_HOST_PATH`.
+- `[CREATE] docs/ai/ADR-009-env-файлы-и-переменные-окружения.md` - роль `.env`/`.env.example`, список переменных, граница с `config.yaml`.
+- `[MODIFY] docs/ai/ADR-006-...md` - статус «Заменено ADR-008».
 - `[CREATE] backend/main.py` - приложение FastAPI, lifespan, роутер.
 - `[CREATE] backend/routes.py` - health/index/search/ask.
 - `[CREATE] backend/models/schemas.py` - pydantic-модели.
@@ -54,38 +58,32 @@ OLLAMA_LLM_MODEL=             # переопределяет ollama.llm_model
 - `[MODIFY] docker-compose.yml` - том `${MD_HOST_PATH:-./data/md}:/data/md:ro`, порты через переменные, `extra_hosts: host.docker.internal:host-gateway`, `healthcheck` qdrant, `OLLAMA_LLM_MODEL` в `environment` backend.
 - `[MODIFY] nginx.conf` - обернуть в `events {}` и `http {}` либо монтировать в `/etc/nginx/conf.d/default.conf`; маршруты `/` и `/api` не менять.
 - `[CREATE] .env.example` - см. выше.
-- `[MODIFY] .gitignore` - добавить `.env`.
-- `[CREATE] docs/ai/ADR-007-перенос-parser-и-vector_db-в-backend.md`
-- `[CREATE] docs/ai/ADR-008-монтирование-data-md-через-переменную-окружения.md` - заменяет ADR-006: внутри контейнера `/data/md:ro`, на хосте любой путь через `MD_HOST_PATH`.
-- `[CREATE] docs/ai/ADR-009-env-файлы-и-переменные-окружения.md` - роль `.env`/`.env.example`, список переменных, граница с `config.yaml`.
-- `[MODIFY] docs/ai/ADR-006-...md` - статус «Заменено ADR-008».
 - `[MODIFY] DECISIONS.md`, `AGENTS.md`, `docs/ai/architecture.md` - структура, путь `/data/md:ro`, правило 6 и правило 7 (`.env` только для compose-переменных по ADR-009), убрать стрелку Парсер -> Qdrant.
-- `[MODIFY] PLAN.md` (корень) - заменить этим планом.
 
 **Исправления `indexer.py`:** `/api/embed` принимает `input` и возвращает `embeddings[0]`; URL из `host` без второго порта; `collection_exists` вместо `get_collection`; `query_points` вместо `search`; id и payload по схеме выше.
 
 ## 3. Пошаговый план реализации
-- **[Шаг 1 | Исполнитель: fast-coder]**: Перенос и инфраструктура
-  - **Файл:** `backend/` (перенос `parser/`, `vector_db/`), `backend/requirements.txt`, `backend/Dockerfile.backend`
-  - **Детали:** `git mv`; импорты относительно `/app`; `CMD uvicorn main:app --host 0.0.0.0 --port 8000`.
-- **[Шаг 2 | Исполнитель: fast-coder]**: Конфиг и env
-  - **Файл:** `backend/settings.py`, `backend/config.yaml`, `.env.example`, `.gitignore`
-  - **Детали:** `load_settings() -> Settings` (dataclass), `CONFIG_PATH` с дефолтом `/app/config.yaml`; env `OLLAMA_LLM_MODEL` переопределяет `llm_model`; ошибка при отсутствии обязательных ключей.
-- **[Шаг 3 | Исполнитель: deep-coder]**: Парсер
-  - **Файл:** `backend/parser/metadata.py`, `backend/parser/chunker.py`
-  - **Детали:** `chunk_file(path: str, text: str) -> list[Chunk]`; Chunk = {content, header, chunk_idx}; строки `#` внутри fenced-блоков не заголовки; лимит размера чанка с разбиением по абзацам.
-- **[Шаг 4 | Исполнитель: deep-coder]**: Индексатор
-  - **Файл:** `backend/vector_db/indexer.py`
-  - **Детали:** `ensure_collection()`, `embed(texts) -> list[list[float]]`, `index_directory(root) -> IndexReport`, `delete_file(path)`, `search(vector, limit)`; 3 ретрая Ollama, батчи по 32; `/data/md` только на чтение.
-- **[Шаг 5 | Исполнитель: fast-coder]**: API
-  - **Файл:** `backend/main.py`, `backend/routes.py`, `backend/models/schemas.py`
-  - **Детали:** эндпоинты по контракту; `/api/ask` собирает промпт из top-k чанков и вызывает Ollama `/api/generate` (`stream: false`) с `llm_model`; блокировка параллельного `/api/index`.
-- **[Шаг 6 | Исполнитель: fast-coder]**: Compose и Nginx
-  - **Файл:** `docker-compose.yml`, `nginx.conf`
-  - **Детали:** см. список файлов.
-- **[Шаг 7 | Исполнитель: architect]**: Документация
+- **[Шаг 1 | Исполнитель: architect]**: Документация
   - **Файл:** `docs/ai/ADR-007..009`, `docs/ai/ADR-006-...md`, `DECISIONS.md`, `AGENTS.md`, `docs/ai/architecture.md`
   - **Детали:** нумерацию ADR сверить с существующими файлами; зафиксировать перенос, монтирование и env.
+- **[Шаг 2 | Исполнитель: fast-coder]**: Перенос и инфраструктура
+  - **Файл:** `backend/` (перенос `parser/`, `vector_db/`), `backend/requirements.txt`, `backend/Dockerfile.backend`
+  - **Детали:** `git mv`; импорты относительно `/app`; `CMD uvicorn main:app --host 0.0.0.0 --port 8000`.
+- **[Шаг 3 | Исполнитель: fast-coder]**: Конфиг и env
+  - **Файл:** `backend/settings.py`, `backend/config.yaml`, `.env.example`, `.gitignore`
+  - **Детали:** `load_settings() -> Settings` (dataclass), `CONFIG_PATH` с дефолтом `/app/config.yaml`; env `OLLAMA_LLM_MODEL` переопределяет `llm_model`; ошибка при отсутствии обязательных ключей.
+- **[Шаг 4 | Исполнитель: deep-coder]**: Парсер
+  - **Файл:** `backend/parser/metadata.py`, `backend/parser/chunker.py`
+  - **Детали:** `chunk_file(path: str, text: str) -> list[Chunk]`; Chunk = {content, header, chunk_idx}; строки `#` внутри fenced-блоков не заголовки; лимит размера чанка с разбиением по абзацам.
+- **[Шаг 5 | Исполнитель: deep-coder]**: Индексатор
+  - **Файл:** `backend/vector_db/indexer.py`
+  - **Детали:** `ensure_collection()`, `embed(texts) -> list[list[float]]`, `index_directory(root) -> IndexReport`, `delete_file(path)`, `search(vector, limit)`; 3 ретрая Ollama, батчи по 32; `/data/md` только на чтение.
+- **[Шаг 6 | Исполнитель: fast-coder]**: API
+  - **Файл:** `backend/main.py`, `backend/routes.py`, `backend/models/schemas.py`
+  - **Детали:** эндпоинты по контракту; `/api/ask` собирает промпт из top-k чанков и вызывает Ollama `/api/generate` (`stream: false`) с `llm_model`; блокировка параллельного `/api/index`.
+- **[Шаг 7 | Исполнитель: fast-coder]**: Compose и Nginx
+  - **Файл:** `docker-compose.yml`, `nginx.conf`
+  - **Детали:** см. список файлов.
 
 ## 4. Критерии приемки и проверки
 - `docker-compose config` проходит; при `MD_HOST_PATH` в `.env` том подставляется в `/data/md:ro`.
@@ -97,5 +95,5 @@ OLLAMA_LLM_MODEL=             # переопределяет ollama.llm_model
 - `POST /api/search` и `POST /api/ask` возвращают релевантные источники; `/api/ask` не падает с 500 при неверной модели, а возвращает понятную ошибку.
 - Запись в `/data/md` из контейнера невозможна; в `.py` нет имен моделей и внешних URL.
 - Коллекция: размерность 768, Cosine, payload содержит `content`, `metadata`, `embedding`.
-- `.env` в `.gitignore`, `.env.example` содержит все используемые переменные.
+- `.env.example` содержит все используемые переменные.
 - ADR-007, ADR-008, ADR-009 созданы, ADR-006 помечен как заменённый, `DECISIONS.md` и `AGENTS.md` обновлены.
