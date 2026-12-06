@@ -63,9 +63,10 @@ OLLAMA_LLM_MODEL=             # переопределяет ollama.llm_model
 **Исправления `indexer.py`:** `/api/embed` принимает `input` и возвращает `embeddings[0]`; URL из `host` без второго порта; `collection_exists` вместо `get_collection`; `query_points` вместо `search`; id и payload по схеме выше.
 
 ## 3. Пошаговый план реализации
-- **[Шаг 1 | Исполнитель: architect]**: Документация
+- **[Шаг 1 | Исполнитель: architect]**: Документация — ✅ ВЫПОЛНЕНО 2026-12-06, ПРОПУСТИТЬ (оркестратору не запускать)
   - **Файл:** `docs/ai/ADR-007..009`, `docs/ai/ADR-006-...md`, `DECISIONS.md`, `AGENTS.md`, `docs/ai/architecture.md`
   - **Детали:** нумерацию ADR сверить с существующими файлами; зафиксировать перенос, монтирование и env.
+  - **Статус:** выполнено. Созданы `docs/ai/ADR-007-перенос-parser-и-vector_db-в-backend.md`, `docs/ai/ADR-008-монтирование-data-md-через-переменную-окружения.md`, `docs/ai/ADR-009-env-файлы-и-переменные-окружения.md`; ADR-006 помечен «Заменено ADR-008»; обновлены `DECISIONS.md`, `AGENTS.md`, `docs/ai/architecture.md`. Следующий шаг — Шаг 2.
 - **[Шаг 2 | Исполнитель: fast-coder]**: Перенос и инфраструктура
   - **Файл:** `backend/` (перенос `parser/`, `vector_db/`), `backend/requirements.txt`, `backend/Dockerfile.backend`
   - **Детали:** `git mv`; импорты относительно `/app`; `CMD uvicorn main:app --host 0.0.0.0 --port 8000`.
