@@ -1,7 +1,7 @@
 ### Архитектура системы
 
 #### Основные компоненты
-1. **Парсер MD-файлов** — разбивает документы на чанки и извлекает метаданные.
+1. **Парсер MD-файлов** — модуль backend (`backend/parser/`, ADR-007): разбивает документы на чанки и извлекает метаданные; в Qdrant напрямую не пишет, поток: Парсер → Backend → Ollama → Backend → Qdrant (ADR-005).
 2. **Векторное хранилище (Qdrant)** — локальное хранение векторных эмбеддингов для быстрого поиска.
 3. **Бэкенд (FastAPI)** — обрабатывает запросы, взаимодействует с Qdrant и Ollama.
 4. **Фронтенд (React)** — веб-интерфейс для взаимодействия с системой.
@@ -24,36 +24,44 @@ graph TD
     C --> D[Бэкенд (FastAPI)]
     D --> E[Qdrant]
     D --> F[Ollama]
-    G[Парсер MD] --> E
-    H[Инкрементальная индексация] --> E
+    D --> G[Парсер MD]
+    D --> H[Инкрементальная индексация]
 ```
 
 #### Структура проекта
 ```
 docs-qa-system/
-├── parser/
-│   ├── chunker.py
-│   └── metadata.py
-├── vector_db/
-│   └── indexer.py
 ├── backend/
 │   ├── main.py
 │   ├── routes.py
-│   └── models/
+│   ├── settings.py
+│   ├── config.yaml
+│   ├── requirements.txt
+│   ├── Dockerfile.backend
+│   ├── models/
+│   │   └── schemas.py
+│   ├── parser/
+│   │   ├── chunker.py
+│   │   └── metadata.py
+│   └── vector_db/
+│       └── indexer.py
 ├── frontend/
 │   ├── src/
 │   └── package.json
-├── config.yaml
 ├── docker-compose.yml
-├── Dockerfile.backend
 ├── Dockerfile.frontend
 ├── nginx.conf
+├── .env.example
 └── docs/ai/
     ├── ADR-001-запрет-на-облачные-сервисы.md
     ├── ADR-002-использование-qdrant.md
     ├── ADR-003-структура-docker-контейнеров.md
     ├── ADR-004-использование-nginx.md
-    └── ADR-006-монтирование-директории-с-md-файлами-в-контейнер-backend.md
+    ├── ADR-005-взаимодействие-компонентов-и-конфигурации.md
+    ├── ADR-006-монтирование-директории-с-md-файлами-в-контейнер-backend.md
+    ├── ADR-007-перенос-parser-и-vector_db-в-backend.md
+    ├── ADR-008-монтирование-data-md-через-переменную-окружения.md
+    └── ADR-009-env-файлы-и-переменные-окружения.md
 ```
 
 #### Примечания
