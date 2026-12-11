@@ -76,7 +76,7 @@ OLLAMA_LLM_MODEL=             # переопределяет ollama.llm_model
     - В `AGENTS.md` и `architecture.md` нет стрелки «Парсер → Qdrant».
   - **Результат:** Созданы `docs/ai/ADR-007-перенос-parser-и-vector_db-в-backend.md`, `docs/ai/ADR-008-монтирование-data-md-через-переменную-окружения.md`, `docs/ai/ADR-009-env-файлы-и-переменные-окружения.md`; ADR-006 помечен «Заменено ADR-008»; обновлены `DECISIONS.md`, `AGENTS.md`, `docs/ai/architecture.md`. Следующий шаг — Шаг 2.
 - **[Шаг 2 | Исполнитель: deep-coder]**: Перенос и инфраструктура
-  - **Статус:** TODO
+  - **Статус:** DONE
   - **Файлы:**
     - `[MOVE]` `parser/` -> `backend/parser/`, `vector_db/` -> `backend/vector_db/` через `git mv` (сейчас в git лежат только `parser/chunker.py` и `vector_db/indexer.py`).
     - `[CREATE]` `backend/requirements.txt` - файла нет, создать.

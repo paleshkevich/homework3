@@ -4,9 +4,10 @@ import requests
 import yaml
 import os
 
+from settings import load_config
+
 # Load configuration
-with open('backend/config.yaml', 'r') as f:
-    config = yaml.safe_load(f)
+config = load_config()
 
 # Qdrant client
 qdrant_client = QdrantClient(
@@ -15,8 +16,8 @@ qdrant_client = QdrantClient(
     timeout=10
 )
 
-# Ollama client
-OLLAMA_URL = f"http://{config['ollama']['host']}:{config['ollama']['port']}"
+# Ollama client (host в config.yaml указан вместе с портом: host.docker.internal:11434)
+OLLAMA_URL = f"http://{config['ollama']['host']}"
 
 # Create collection if not exists
 def create_collection(collection_name):

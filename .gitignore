@@ -101,3 +101,12 @@ $RECYCLE.BIN/
 .kilo/jetbrains.json
 data/md/
 debug/
+
+### Python ###
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+.ruff_cache/
