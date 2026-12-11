@@ -138,7 +138,7 @@ OLLAMA_LLM_MODEL=             # переопределяет ollama.llm_model
     - Нет операций записи в `/data/md` (`grep` на `open(..., 'w')`, `write`, `unlink` по пути docs).
     - Используются `collection_exists` и `query_points`.
 - **[Шаг 6 | Исполнитель: deep-coder]**: API
-  - **Статус:** TODO
+  - **Статус:** DONE
   - **Файлы:** `[MODIFY]` `backend/main.py` (заглушка из шага 2), `[CREATE]` `backend/routes.py`, `[CREATE]` `backend/models/__init__.py`, `[CREATE]` `backend/models/schemas.py`, `[CREATE]` `backend/tests/test_api.py`. Контракты (префикс `/api`): `GET /health` -> `{status, qdrant: bool, ollama: bool}`; `POST /index` -> `{indexed_files, skipped_files, deleted_files, chunks}`; `POST /search` `{query, limit=5}` -> `[{content, metadata, score}]`; `POST /ask` `{query, limit=5}` -> `{answer, sources: [{path, header, score}]}`.
   - **Детали:** эндпоинты по контракту; `/api/ask` собирает промпт из top-k чанков и вызывает Ollama `/api/generate` (`stream: false`) с `llm_model`; блокировка параллельного `/api/index`.
   - **Критерии выполнения:**
