@@ -125,7 +125,7 @@ OLLAMA_LLM_MODEL=             # переопределяет ollama.llm_model
     - `extract_metadata` существует, `import chunker` проходит.
     - Тесты запускаются командой `pytest backend/tests/parser`; команда добавлена в `AGENTS.md`.
 - **[Шаг 5 | Исполнитель: deep-coder]**: Индексатор
-  - **Статус:** TODO
+  - **Статус:** DONE
   - **Файлы:** `[MODIFY]` `backend/vector_db/indexer.py`, `[CREATE]` `backend/tests/vector_db/test_indexer.py`. Исправления: `/api/embed` принимает `input` и возвращает `embeddings[0]`; URL строится из `host` без второго порта; `collection_exists` вместо `get_collection`; `query_points` вместо `search`; id = `uuid5(path#chunk_idx)`; payload `content`, `metadata{path, header, chunk_idx, file_hash}`, `embedding`; инкрементальность по sha256 файла (совпал - пропуск, изменился - удаление точек по фильтру `metadata.path` и запись новых, файл пропал - удаление его точек); имена моделей брать из настроек, не хардкодить.
   - **Детали:** `ensure_collection()`, `embed(texts) -> list[list[float]]`, `index_directory(root) -> IndexReport`, `delete_file(path)`, `search(vector, limit)`; 3 ретрая Ollama, батчи по 32; `/data/md` только на чтение.
   - **Критерии выполнения:**

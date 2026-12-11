@@ -1,0 +1,511 @@
+"""Тесты индексатора backend/vector_db/indexer.py (Шаг 5: Индексатор).
+
+Запуск из корня репозитория: python -m pytest backend/tests/vector_db -v
+
+Qdrant и Ollama мокаются: qdrant_client.QdrantClient и requests.post.
+"""
+import hashlib
+import os
+import sys
+import uuid
+from typing import Dict, List, Optional
+
+import pytest
+
+BACKEND_DIR = os.path.dirname(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+)
+if BACKEND_DIR not in sys.path:
+    sys.path.insert(0, BACKEND_DIR)
+
+import vector_db.indexer as indexer  # noqa: E402
+from vector_db.indexer import (  # noqa: E402
+    EmbeddingError,
+    IndexReport,
+    embed,
+    delete_file,
+    ensure_collection,
+    index_directory,
+    search,
+)
+
+VECTOR = [0.1] * 768
+
+
+@pytest.fixture(autouse=True)
+def real_config(monkeypatch):
+    """CONFIG_PATH -> backend/config.yaml репозитория (по умолчанию /app, только в контейнере)."""
+    import settings
+
+    monkeypatch.setattr(
+        settings, "CONFIG_PATH", os.path.join(BACKEND_DIR, "config.yaml")
+    )
+
+
+# --- Мок Qdrant --------------------------------------------------------------
+
+
+class FakePoint:
+    def __init__(self, pid, payload):
+        self.id = pid
+        self.payload = payload
+
+
+class FakeQueryResponse:
+    def __init__(self, points):
+        self.points = points
+
+
+class FakeClient:
+    """In-memory Qdrant: upsert/scroll/delete/query_points по FilterSelector."""
+
+    def __init__(self, existing: bool = True):
+        self.collection_exists_value = existing
+        self.collections: List[str] = ["docs"] if existing else []
+        self.points: Dict[str, FakePoint] = {}
+        self.create_collection_calls = 0
+        self.upsert_calls: List[list] = []
+        self.delete_filters: List[str] = []
+        self.query_calls = 0
+
+    # --- Qdrant API ---
+    def collection_exists(self, name):
+        return name in self.collections
+
+    def create_collection(self, collection_name, vectors_config):
+        self.create_collection_calls += 1
+        self.collections.append(collection_name)
+
+    def upsert(self, collection_name, points):
+        self.upsert_calls.append(points)
+        for p in points:
+            self.points[p.id] = p
+
+    def delete(self, collection_name, points_selector):
+        matched = self._match(points_selector.filter)
+        for pid in matched:
+            self.points.pop(pid, None)
+        self.delete_filters.append(
+            points_selector.filter.must[0].match.value
+        )
+
+    def scroll(self, collection_name, scroll_filter=None, limit=None, offset=None):
+        if scroll_filter is None:
+            pts = list(self.points.values())
+        else:
+            keep = set(self._match(scroll_filter))
+            pts = [p for p in self.points.values() if p.id in keep]
+        return pts, None
+
+    def query_points(self, collection_name, query, limit):
+        self.query_calls += 1
+        return FakeQueryResponse(list(self.points.values())[:limit])
+
+    def _match(self, f):
+        cond = f.must[0]
+        key = cond.key
+        value = cond.match.value
+        out = []
+        for p in self.points.values():
+            node = p.payload
+            ok = True
+            for part in key.split("."):
+                if not isinstance(node, dict) or part not in node:
+                    ok = False
+                    break
+                node = node[part]
+            if ok and node == value:
+                out.append(p.id)
+        return out
+
+    # --- helpers для тестов ---
+    def add_file_points(self, path: str, file_hash: str, n: int = 1):
+        for i in range(n):
+            pid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{path}#{i}"))
+            self.points[pid] = FakePoint(
+                pid,
+                {
+                    "content": f"old content {i}",
+                    "metadata": {
+                        "path": path,
+                        "header": "old",
+                        "chunk_idx": i,
+                        "file_hash": file_hash,
+                    },
+                    "embedding": VECTOR,
+                },
+            )
+
+
+# --- Мок Ollama --------------------------------------------------------------
+
+
+class FakeResponse:
+    def __init__(self, payload, status=200):
+        self._payload = payload
+        self.status_code = status
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            import requests as _r
+
+            raise _r.exceptions.HTTPError(f"HTTP {self.status_code}")
+
+    def json(self):
+        return self._payload
+
+
+class OllamaMock:
+    """Подменяет requests.post; считает вызовы и проверяет тело запроса."""
+
+    def __init__(self, fail_times: int = 0, payload=None):
+        self.calls: List[dict] = []
+        self.fail_times = fail_times
+        self.payload = payload or {"embeddings": []}
+
+    def __call__(self, url, json=None, timeout=None):
+        self.calls.append({"url": url, "json": json, "timeout": timeout})
+        if self.calls.__len__() <= self.fail_times:
+            import requests as _r
+
+            raise _r.exceptions.ConnectionError("mock connection error")
+        batch = json["input"]
+        return FakeResponse({"embeddings": [VECTOR[:] for _ in batch]})
+
+
+# --- Фикстуры -----------------------------------------------------------------
+
+
+@pytest.fixture
+def fake_client(monkeypatch):
+    client = FakeClient()
+    monkeypatch.setattr(indexer, "_get_client", lambda: client)
+    return client
+
+
+@pytest.fixture
+def ollama(monkeypatch):
+    mock = OllamaMock()
+    monkeypatch.setattr(indexer.requests, "post", mock)
+    return mock
+
+
+@pytest.fixture
+def docs_dir(tmp_path):
+    """Каталог с двумя .md-файлами и одним посторонним."""
+    d = tmp_path / "md"
+    d.mkdir()
+    (d / "a.md").write_text("# A\n\nСодержимое A.\n\n## A2\n\nЕщё A.\n", "utf-8")
+    (d / "b.md").write_text("# B\n\nСодержимое B.\n", "utf-8")
+    (d / "ignored.txt").write_text("не markdown", "utf-8")
+    sub = d / "sub"
+    sub.mkdir()
+    (sub / "c.md").write_text("# C\n\nСодержимое C.\n", "utf-8")
+    return d
+
+
+def _paths_in_dir(d) -> List[str]:
+    out = []
+    for dirpath, _dirs, files in os.walk(str(d)):
+        for name in files:
+            if name.endswith(".md"):
+                out.append(os.path.join(dirpath, name))
+    return out
+
+
+def _norm(p: str) -> str:
+    return os.path.normpath(p)
+
+
+# --- 1. ensure_collection: 768 / Cosine, повторный вызов — no-op ---------------
+
+
+def test_ensure_collection_creates_768_cosine(monkeypatch):
+    created = {}
+
+    class C:
+        def collection_exists(self, name):
+            return False
+
+        def create_collection(self, collection_name, vectors_config):
+            created["name"] = collection_name
+            created["vc"] = vectors_config
+
+    monkeypatch.setattr(indexer, "_get_client", lambda: C())
+    ensure_collection()
+    assert created["name"] == "docs"
+    assert created["vc"].size == 768
+    assert created["vc"].distance.value == "Cosine"
+
+
+def test_ensure_collection_second_call_is_noop(monkeypatch):
+    client = FakeClient(existing=False)
+    monkeypatch.setattr(indexer, "_get_client", lambda: client)
+    ensure_collection()
+    assert client.create_collection_calls == 1
+    ensure_collection()
+    assert client.create_collection_calls == 1  # второй вызов ничего не меняет
+
+
+# --- 2. embed: батчи по 32, 3 ретрая, исключение после 3 неудач ---------------
+
+
+def test_embed_batches_of_32(monkeypatch):
+    texts = [f"text {i}" for i in range(70)]  # 32 + 32 + 6
+    mock = OllamaMock()
+    monkeypatch.setattr(indexer.requests, "post", mock)
+    result = embed(texts)
+    assert len(mock.calls) == 3
+    sizes = [len(c["json"]["input"]) for c in mock.calls]
+    assert sizes == [32, 32, 6]
+    assert all("/api/embed" in c["url"] for c in mock.calls)
+    assert all("nomic-v1.5-f16:latest" == c["json"]["model"] for c in mock.calls)
+    assert len(result) == 70
+    assert result[0] == VECTOR
+    assert result[69] == VECTOR
+
+
+def test_embed_retries_up_to_3(monkeypatch):
+    texts = ["one", "two"]
+    mock = OllamaMock(fail_times=2)  # 2 неудачи, 3-я попытка успешна
+    monkeypatch.setattr(indexer.requests, "post", mock)
+    result = embed(texts)
+    assert len(mock.calls) == 3
+    assert len(result) == 2
+
+
+def test_embed_fails_after_three_attempts(monkeypatch):
+    texts = ["one"]
+    mock = OllamaMock(fail_times=10)
+    monkeypatch.setattr(indexer.requests, "post", mock)
+    with pytest.raises(EmbeddingError):
+        embed(texts)
+    assert len(mock.calls) == 3
+
+
+def test_embed_empty_input(monkeypatch):
+    called = []
+
+    def fake_post(*a, **kw):
+        called.append(1)
+        raise AssertionError("post не должен вызываться на пустом входе")
+
+    monkeypatch.setattr(indexer.requests, "post", fake_post)
+    assert embed([]) == []
+    assert not called
+
+
+# --- 3. Point id = uuid5(path#chunk_idx); структура payload -------------------
+
+
+def test_index_directory_point_ids_and_payload(fake_client, ollama, docs_dir):
+    report = index_directory(str(docs_dir))
+    assert isinstance(report, IndexReport)
+    assert report.indexed_files == 3
+    assert report.skipped_files == 0
+    assert report.deleted_files == 0
+    assert report.chunks == 4  # a.md: 2 чанка, b.md: 1, sub/c.md: 1
+
+    path_a = _norm(os.path.join(str(docs_dir), "a.md"))
+    points = fake_client.points
+    pid0 = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{path_a}#0"))
+    assert pid0 in points
+    p = points[pid0]
+    assert p.payload["content"].startswith("A\n")  # chunker вырезает "# " из заголовка
+    meta = p.payload["metadata"]
+    assert meta["path"] == path_a
+    assert meta["chunk_idx"] == 0
+    assert meta["header"] == "A"
+    real_hash = hashlib.sha256(
+        open(os.path.join(str(docs_dir), "a.md"), "rb").read()
+    ).hexdigest()
+    assert meta["file_hash"] == real_hash
+    assert p.payload["embedding"] == VECTOR
+    assert p.vector == VECTOR
+    # Содержимое чанка — не хэш, не пусто: это реальный контент файла.
+    assert len(p.payload["content"]) > 10
+
+
+# --- 4. Повторный index_directory: indexed=0, skipped=N, upsert не звался -----
+
+
+def test_reindex_unchanged_files_skips(fake_client, ollama, docs_dir):
+    first = index_directory(str(docs_dir))
+    assert first.indexed_files == 3
+    upserts_after_first = len(fake_client.upsert_calls)
+    assert upserts_after_first == 3
+
+    ollama.calls.clear()
+    fake_client.upsert_calls.clear()
+    second = index_directory(str(docs_dir))
+    assert second.indexed_files == 0
+    assert second.skipped_files == 3
+    assert second.deleted_files == 0
+    assert fake_client.upsert_calls == []
+    assert ollama.calls == []  # эмбеддинги не запрашиваются
+
+
+def test_reindex_partial_skip(fake_client, ollama, docs_dir):
+    index_directory(str(docs_dir))
+    fake_client.upsert_calls.clear()
+    # добавляем новый файл, два старых не трогаем
+    (docs_dir / "new.md").write_text("# New\n\nНовый файл.\n", "utf-8")
+    report = index_directory(str(docs_dir))
+    assert report.indexed_files == 1
+    assert report.skipped_files == 3
+    assert len(fake_client.upsert_calls) == 1
+
+
+# --- 5. Изменённый файл: delete старых + новые точки, чужие не тронуты -------
+
+
+def test_changed_file_replaced_others_untouched(fake_client, ollama, docs_dir):
+    index_directory(str(docs_dir))
+    total_before = len(fake_client.points)
+    path_b = _norm(os.path.join(str(docs_dir), "b.md"))
+    b_ids = [
+        pid
+        for pid, p in fake_client.points.items()
+        if p.payload["metadata"]["path"] == path_b
+    ]
+    assert b_ids  # точки b.md есть
+
+    fake_client.delete_filters.clear()
+    fake_client.upsert_calls.clear()
+    # меняем a.md
+    (docs_dir / "a.md").write_text("# A\n\nСовсем другой текст A.\n", "utf-8")
+    report = index_directory(str(docs_dir))
+    assert report.indexed_files == 1
+    assert report.skipped_files == 2
+
+    # delete вызван ровно по фильтру metadata.path == path_a
+    path_a = _norm(os.path.join(str(docs_dir), "a.md"))
+    assert fake_client.delete_filters == [path_a]
+    # точки a.md заменены на новые (1 чанк вместо 2)
+    a_points = [
+        p
+        for p in fake_client.points.values()
+        if p.payload["metadata"]["path"] == path_a
+    ]
+    assert len(a_points) == 1
+    assert a_points[0].payload["content"].startswith("A\n")
+    assert a_points[0].payload["metadata"]["file_hash"] == hashlib.sha256(
+        open(os.path.join(str(docs_dir), "a.md"), "rb").read()
+    ).hexdigest()
+    # точки b.md и sub/c.md не затронуты — их id те же
+    assert [
+        pid
+        for pid, p in fake_client.points.items()
+        if p.payload["metadata"]["path"] == path_b
+    ] == b_ids
+    assert len(fake_client.points) == total_before - 1  # 2 старых a.md -> 1 новый
+
+
+# --- 6. Пропавший файл: точки удалены -----------------------------------------
+
+
+def test_removed_file_points_deleted(fake_client, ollama, docs_dir):
+    index_directory(str(docs_dir))
+    path_c = _norm(os.path.join(str(docs_dir), "sub", "c.md"))
+    c_ids = [
+        pid
+        for pid, p in fake_client.points.items()
+        if p.payload["metadata"]["path"] == path_c
+    ]
+    assert c_ids
+    os.remove(os.path.join(str(docs_dir), "sub", "c.md"))
+    report = index_directory(str(docs_dir))
+    assert report.deleted_files == 1
+    assert report.indexed_files == 0
+    assert all(pid not in fake_client.points for pid in c_ids)
+    # остальные файлы на месте
+    path_a = _norm(os.path.join(str(docs_dir), "a.md"))
+    assert any(
+        p.payload["metadata"]["path"] == path_a
+        for p in fake_client.points.values()
+    )
+
+
+# --- 7. Нет записей в /data/md -------------------------------------------------
+
+
+def test_no_write_operations_in_indexer():
+    """В indexer.py нет записи в директорию документов (ADR-006/008)."""
+    src_path = os.path.join(BACKEND_DIR, "vector_db", "indexer.py")
+    with open(src_path, "r", encoding="utf-8") as f:
+        src = f.read()
+    forbidden = ["'w'", '"w"', ".write(", ".unlink(", "os.remove", "shutil", "open(path, 'w'", "open(path, \"w\""]
+    for token in forbidden:
+        assert token not in src, f"запрещённая операция записи: {token}"
+
+
+def test_index_directory_reads_only(fake_client, ollama, docs_dir, monkeypatch):
+    """Индексация не меняет файлы каталога (read-only семантика)."""
+    before = {
+        os.path.join(dp, f): open(os.path.join(dp, f), "rb").read()
+        for dp, _d, fs in os.walk(str(docs_dir))
+        for f in fs
+    }
+    index_directory(str(docs_dir))
+    after = {
+        os.path.join(dp, f): open(os.path.join(dp, f), "rb").read()
+        for dp, _d, fs in os.walk(str(docs_dir))
+        for f in fs
+    }
+    assert before == after
+
+
+# --- 8. collection_exists / query_points используются --------------------------
+
+
+def test_search_uses_query_points(fake_client):
+    fake_client.add_file_points("/data/md/x.md", "hash", 2)
+    result = search(VECTOR, limit=2)
+    assert fake_client.query_calls == 1
+    assert len(result) == 2
+    assert all(p.payload["metadata"]["path"] == "/data/md/x.md" for p in result)
+
+
+def test_delete_file_removes_points(fake_client):
+    fake_client.add_file_points("/data/md/x.md", "hash", 2)
+    fake_client.add_file_points("/data/md/y.md", "hash", 1)
+    removed = delete_file("/data/md/x.md")
+    assert removed == 2
+    remaining = {
+        p.payload["metadata"]["path"] for p in fake_client.points.values()
+    }
+    assert remaining == {"/data/md/y.md"}
+
+
+def test_delete_file_no_points_returns_zero(fake_client):
+    assert delete_file("/data/md/missing.md") == 0
+
+
+def test_models_from_settings_not_hardcoded(monkeypatch):
+    """Модель эмбеддингов берётся из настроек, не из хардкода."""
+    calls = {}
+
+    class S:
+        class O:
+            model = "custom-embed-model"
+            base_url = "http://mock-ollama:9999"
+
+        ollama = O()
+        docs = type("D", (), {"path": "/data/md"})()
+
+    monkeypatch.setattr(indexer, "_get_settings", lambda: S())
+    mock = OllamaMock()
+    monkeypatch.setattr(indexer.requests, "post", mock)
+    embed(["текст"])
+    assert mock.calls[0]["json"]["model"] == "custom-embed-model"
+    assert mock.calls[0]["url"] == "http://mock-ollama:9999/api/embed"
+
+
+def test_uuid5_ids_are_deterministic():
+    """uuid5(path#chunk_idx) стабилен — основа инкрементальности."""
+    path = "/data/md/doc.md"
+    id0 = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{path}#0"))
+    id0_again = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{path}#0"))
+    id1 = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{path}#1"))
+    assert id0 == id0_again
+    assert id0 != id1
