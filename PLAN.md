@@ -101,7 +101,7 @@ OLLAMA_LLM_MODEL=             # переопределяет ollama.llm_model
     - Контейнер стартует с `CMD uvicorn main:app --host 0.0.0.0 --port 8000`, `GET /api/health` отвечает 200.
     - `git check-ignore .env` подтверждает, что `.env` игнорируется; `.env.example` не игнорируется.
 - **[Шаг 3 | Исполнитель: deep-coder]**: Конфиг и env
-  - **Статус:** TODO
+  - **Статус:** DONE
   - **Файлы:** `[MODIFY]` `backend/settings.py` (поверх заглушки из шага 2), `[MODIFY]` `backend/config.yaml`, `[CREATE]` `.env.example`. `.gitignore` уже обновлён в шаге 2, не менять.
   - **Детали:** `load_settings() -> Settings` (dataclass), `CONFIG_PATH` с дефолтом `/app/config.yaml`; `config.yaml` привести к виду: ollama{host: host.docker.internal:11434, model: nomic-v1.5-f16:latest, llm_model: qwen2.5:3b}, qdrant{host: qdrant:6333, port: 6333, collection: docs}, docs{path: /data/md}; `.env.example`: MD_HOST_PATH=./data/md, NGINX_PORT=8080, BACKEND_PORT=8000, FRONTEND_PORT=3000, QDRANT_PORT=6333, OLLAMA_LLM_MODEL= (пустое); сохранить `load_config()` для совместимости с `indexer`; env `OLLAMA_LLM_MODEL` переопределяет `llm_model`; ошибка при отсутствии обязательных ключей.
   - **Критерии выполнения:**
