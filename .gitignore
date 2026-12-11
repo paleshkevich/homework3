@@ -100,3 +100,4 @@ $RECYCLE.BIN/
 *.lnk
 .kilo/jetbrains.json
 data/md/
+debug/
