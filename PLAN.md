@@ -113,7 +113,7 @@ OLLAMA_LLM_MODEL=             # переопределяет ollama.llm_model
     - `git check-ignore .env` подтверждает игнорирование (правило добавлено в шаге 2); все переменные из `.env.example` перечислены в `docs/ai/ADR-009-env-файлы-и-переменные-окружения.md`.
     - `grep` по `*.py` не находит `nomic` и `qwen`.
 - **[Шаг 4 | Исполнитель: deep-coder]**: Парсер
-  - **Статус:** TODO
+  - **Статус:** DONE
   - **Файлы:** `[MODIFY]` `backend/parser/metadata.py` (поверх заглушки из шага 2), `[MODIFY]` `backend/parser/chunker.py`, `[CREATE]` `backend/tests/__init__.py`, `[CREATE]` `backend/tests/parser/test_chunker.py`, `[MODIFY]` `AGENTS.md` (добавить команду `pytest backend/tests/parser` в раздел команд).
   - **Детали:** `chunk_file(path: str, text: str) -> list[Chunk]`; Chunk = {content, header, chunk_idx}; строки `#` внутри fenced-блоков не заголовки; лимит размера чанка с разбиением по абзацам.
   - **Критерии выполнения:**

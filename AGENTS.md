@@ -40,6 +40,7 @@
 - Просмотр последних логов (БЕЗ флага `-f`!): `docker-compose logs --tail=50 backend`
 - Проверка HTTP в Windows PowerShell (использовать `curl.exe`, а не `curl`): `curl.exe -I http://localhost:8080`
 - Фронтенд (локально): `cd frontend && npm install && npm run dev`
+- Тесты парсера (из корня репозитория): `python -m pytest backend/tests/parser -v`
 - *(При добавлении тестов и линтеров — дописать сюда актуальные команды `pytest` / `ruff` / `npm test`)*
 
 ## Правила работы агента
