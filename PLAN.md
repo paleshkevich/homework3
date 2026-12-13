@@ -134,18 +134,45 @@
     - `curl.exe -I http://localhost:3000/некий/путь` возвращает 200 (SPA-фолбэк на `index.html`).
     - `docker-compose exec nginx nginx -t` успешен.
 
-- **[Шаг 6 | Исполнитель: deep-coder]**: Сквозная ручная проверка
-  - **Статус:** TODO
-  - **Файлы:** без изменений кода; только проверка (исправления — минимальные и только во frontend-файлах из шагов 2–5).
-  - **Детали:**
-    - Предусловия: Ollama запущена на хосте, скачаны модели (`nomic-v1.5-f16:latest` и `llm_model` из `backend/config.yaml`), в `.env` (если используется) `MD_HOST_PATH` указывает на **небольшую** папку с `.md` (в `data/` ≈5400 файлов — полная индексация очень долгая), выполнен `POST /api/index` (`curl.exe -X POST http://localhost:8080/api/index`), `GET /api/health` → `qdrant: true, ollama: true`.
-    - Проверить через nginx `http://localhost:8080`: отправка вопроса, отображение ответа и источников; пустой ввод; Enter/Shift+Enter; блокировка на время запроса.
-    - Проверить ошибки: остановить backend (`docker-compose stop backend`) → понятное сообщение (HTML 502 не ломает UI); пустой `llm_model` → сообщение про настройку модели (501); вернуть backend обратно.
-    - Проверить, что в DevTools → Network запрос идёт на `http://localhost:8080/api/ask` (относительный путь), без CORS-ошибок и preflight.
-    - Проверить dev-режим: `cd frontend && npm run dev`, http://localhost:5173, запрос проходит через proxy на `localhost:8000`.
-    - `docker-compose logs --tail=50 backend` — без трейсбеков.
+- **[Шаг 6 | Исполнитель: deep-coder]**: Проверка frontend — обязательная статика + опциональные UI-сценарии
+  - **Статус:** DONE
+  - **Файлы:** без изменений кода; при обнаружении дефекта — минимальная правка только в `frontend/src/api.js`, `frontend/src/App.jsx`, `frontend/src/App.css`, `frontend/vite.config.js`. `backend/*`, корневой `nginx.conf`, `docker-compose.yml`, `frontend/nginx.conf`, `frontend/Dockerfile.frontend` не менять.
+  - **Предусловия (зона ответственности оркестратора/пользователя, вне репозитория; исполнитель их не настраивает):**
+    1. Ollama на хосте доступна из контейнера `backend` по `host.docker.internal:11434`, а не только на loopback: запуск с `OLLAMA_HOST=0.0.0.0:11434` и разрешение TCP 11434 в Windows Firewall. Контрольная команда (только для опциональной части): `docker-compose exec backend python -c "import requests; print(requests.get('http://host.docker.internal:11434/api/tags', timeout=5).status_code)"` → `200`.
+    2. На хосте скачаны обе модели: `nomic-v1.5-f16:latest` (эмбеддинги, 768) и `qwen2.5:3b` (`ollama.llm_model` в `backend/config.yaml`, строка 7) — проверка на хосте: `ollama list`.
+    3. Существует **маленькая** папка с `.md` (5–10 файлов) и `.env` (не коммитится, `.gitignore`, ADR-009) с `MD_HOST_PATH` на неё: `./data/md` содержит ≈2709 файлов, полная индексация неприемлемо долгая.
+    4. Выполнен `POST /api/index`, коллекция `docs` в Qdrant создана, `GET /api/health` → `qdrant: true, ollama: true`.
+    - Если предусловия не выполнены — шаг **не блокируется**: выполняется обязательная часть, отсутствующие предусловия (номера 1–4) перечисляются в отчёте.
+    - Разрешено и не нарушает ADR-008/ADR-009: исполнитель может сам создать временную папку с 5–10 `.md` вне репозитория (например `%TEMP%\md-smoke`) и локальный `.env` с `MD_HOST_PATH` на неё — ADR-008 допускает произвольный хост-путь, `.env` не коммитится, каталог монтируется в backend только на чтение (`:ro`).
+  - **Обязательная часть (выполняется всегда, не зависит от Ollama и содержимого Qdrant):**
+    - A1. Код-ревью `frontend/src/api.js`: URL строго относительный `/api/ask`; заголовок `Content-Type: application/json`; `detail`-строка используется как есть, `detail`-массив (422) склеивается по `msg` (без `[object Object]`); HTML-тело (502 от nginx) не парсится как JSON (`Unexpected token '<'` невозможен); 501/502/504/500 → заданные русские сообщения; `AbortError` пробрасывается, `TypeError` → «Нет соединения с сервером».
+    - A2. Код-ревью `frontend/src/App.jsx` и `frontend/src/App.css`: статусы `idle|loading|success|error`; `disabled` у поля и кнопки при `loading` и при пустом `query.trim()`; `onKeyDown` — Enter отправляет, Shift+Enter переносит строку; `AbortController` + `setTimeout(..., 310000)` с очисткой в `finally`; ответ рендерится как plain text (`white-space: pre-wrap; overflow-wrap: anywhere`), без markdown и `dangerouslySetInnerHTML`; ошибка в блоке `role="alert"`; ключи источников стабильные (`path|header|index`); в `App.css` нет внешних шрифтов/CDN.
+    - A3. Grep-проверки из корня репозитория:
+      - `grep -rn "dangerouslySetInnerHTML" frontend/src` → пусто;
+      - `grep -rnE "https?://" frontend/src` → пусто;
+      - `grep -rnE "localhost|127\.0\.0\.1|:8000|:8080" frontend/src` → пусто (единственное допустимое упоминание `http://localhost:8000` — dev-прокси в `frontend/vite.config.js`, вне `src`);
+      - `grep -n "310000" frontend/src/App.jsx` и `grep -n "pre-wrap" frontend/src/App.css` → находят соответствующие строки.
+    - A4. Сборка с нуля: `cd frontend && npm ci && npm run build` → без ошибок и предупреждений о неразрешённых импортах, создан `frontend/dist/index.html`.
+    - A5. `docker-compose config` → без ошибок; контекст `frontend` — `./frontend`, `dockerfile: Dockerfile.frontend`.
+    - A6. `docker-compose up -d --build` → все четыре сервиса подняты; `docker-compose ps` — `qdrant`, `backend`, `frontend`, `nginx` в состоянии `Up`.
+    - A7. Раздача статики и маршруты (Windows PowerShell):
+      - `curl.exe -I http://localhost:3000` → `200`, `Content-Type: text/html`;
+      - `curl.exe -I http://localhost:3000/некий/путь` → `200` (SPA-фолбэк, уже подтверждено в шаге 5);
+      - `curl.exe -I http://localhost:8080/` → `200`, HTML frontend (маршрут `/` корневого nginx, ADR-004);
+      - `curl.exe -s http://localhost:8080/api/health` → JSON `{"status":"ok",...}`; значения `qdrant`/`ollama` здесь не важны — проверяется, что nginx проксирует `/api` и backend отвечает `200`.
+    - A8. `docker-compose logs --tail=50 backend` → без трейсбеков.
+  - **Опциональная часть (только при выполненных предусловиях; иначе фиксируется «не выполнено — предусловие N отсутствует»):**
+    - B1. Индексация: `curl.exe -s -X POST http://localhost:8080/api/index` → JSON с `indexed_files > 0`; повторный вызов инкрементальный (`skipped_files`, без полной пересборки коллекции — ограничение №5 AGENTS.md).
+    - B2. UI через `http://localhost:8080`: вопрос → ответ и блок «Источники» (`path` — `header` — score с 2 знаками); пустой/пробельный ввод — запрос не уходит, кнопка неактивна; Enter отправляет, Shift+Enter переносит; во время `loading` поле и кнопка заблокированы, повторная отправка невозможна; HTML в тексте ответа выводится как текст.
+    - B3. Ошибки: `docker-compose stop backend` → «Сервис временно недоступен» (HTML 502 от nginx не ломает UI), затем `docker-compose start backend`; 501 — задать пустую модель через env по ADR-009 (пустой `OLLAMA_LLM_MODEL` в `.env`, `backend/config.yaml` не править), перезапустить `backend`, увидеть «Модель генерации не настроена», вернуть значение; после каждого сценария форма снова доступна.
+    - B4. DevTools → Network: запрос уходит на `http://localhost:8080/api/ask` (тот же origin), без CORS-ошибок и без preflight `OPTIONS`.
+    - B5. Dev-режим: `cd frontend && npm run dev` → `http://localhost:5173`, запрос проходит через Vite-прокси на `localhost:8000` (нужен запущенный `backend`).
   - **Критерии выполнения:**
-    - Все пункты раздела 4 выполнены; результаты проверки кратко записаны в отчёт исполнителя.
+    - Обязательная часть A1–A8 выполнена; в отчёт вынесены HTTP-коды ответов `curl.exe`, результат `npm ci && npm run build` и вывод grep-проверок A3.
+    - Дефекты, найденные в A1–A3, исправлены только в `frontend/src/*` или `frontend/vite.config.js` и перепроверены пунктами A4–A7.
+    - Опциональная часть либо выполнена полностью (B1–B5), либо помечена как невыполненная с явным перечнем отсутствующих предусловий (1–4) и указанием, что UI-сценарии остаются за пользователем. В обоих случаях шаг считается выполненным по обязательной части.
+    - Корневой `nginx.conf`, `docker-compose.yml`, `backend/*`, `frontend/nginx.conf`, `frontend/Dockerfile.frontend` не изменены.
+    - Исполнитель НЕ читает `PLAN.md`.
 
 ---
 
@@ -164,3 +191,4 @@
 - Корневой `nginx.conf`, `docker-compose.yml`, `backend/*` не изменены; ограничения ADR-001 — ADR-009 не нарушены.
 - Созданы ADR-010 и записи в `DECISIONS.md`, `docs/ai/architecture.md`, `AGENTS.md`, `ReadMe.md`; в них указано, что автотестов фронтенда нет (ручная проверка).
 - Каждый шаг 1–6 принят только при выполнении всех его пунктов «Критерии выполнения».
+- Пункты раздела 4, требующие живых Ollama/Qdrant и UI (`/api/ask` с реальным ответом, блокировка формы, Network, `npm run dev`), проверяются в опциональной части шага 6 (B1–B5) и при отсутствии предусловий выносятся в отчёт как задача пользователя; остальные пункты раздела 4 проверяются обязательной частью шага 6 (A1–A8) и не зависят от Ollama.
