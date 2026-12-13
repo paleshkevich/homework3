@@ -64,7 +64,7 @@
     - Корневой `nginx.conf` и ADR-004 не изменены.
 
 - **[Шаг 2 | Исполнитель: deep-coder]**: Каркас frontend (Vite + React)
-  - **Статус:** TODO
+  - **Статус:** DONE
   - **Файлы:** `[CREATE]` `frontend/package.json`, `[CREATE]` `frontend/package-lock.json`, `[CREATE]` `frontend/vite.config.js`, `[CREATE]` `frontend/index.html`, `[CREATE]` `frontend/src/main.jsx`, `[MOVE]` `frontend/src/App.js` → `frontend/src/App.jsx` (`git mv`), `[CREATE]` `frontend/src/App.css`, `[MODIFY]` `.gitignore`.
   - **Детали:**
     - `package.json`: `"private": true`, `"type": "module"`, scripts `dev: vite`, `build: vite build`, `preview: vite preview`; зависимости `react`, `react-dom` (актуальные стабильные, точные версии без `^`/`~`), devDependencies `vite`, `@vitejs/plugin-react`. Выполнить `npm install` в `frontend/`, закоммитить `package-lock.json`.
