@@ -81,7 +81,7 @@
     - В `package.json` нет версий с `^`/`~`.
 
 - **[Шаг 3 | Исполнитель: fast-coder]**: HTTP-клиент `api.js`
-  - **Статус:** TODO
+  - **Статус:** DONE
   - **Файл:** `[CREATE]` `frontend/src/api.js`
   - **Детали:**
     - Экспорт `askQuestion(query, { signal } = {})`: `fetch('/api/ask', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ query }), signal })`. URL строго относительный, без `localhost`, хоста и порта. `limit` не передавать (дефолт backend = 5).
@@ -97,7 +97,7 @@
     - `AbortError` не превращается в обычное сообщение об ошибке.
 
 - **[Шаг 4 | Исполнитель: fast-coder]**: Интерфейс `App.jsx` и стили
-  - **Статус:** TODO
+  - **Статус:** DONE
   - **Файлы:** `[MODIFY]` `frontend/src/App.jsx`, `[MODIFY]` `frontend/src/App.css`
   - **Детали:**
     - Использует `askQuestion` из `./api.js`. Хуки: `useState` для `query`, `status` (`idle|loading|success|error`), `result` (`{answer, sources}`), `error`; `useRef` для `AbortController`; `useEffect` с cleanup — отмена запроса при размонтировании.
@@ -118,7 +118,7 @@
     - `npm run build` проходит без ошибок и предупреждений о неразрешённых импортах.
 
 - **[Шаг 5 | Исполнитель: deep-coder]**: Docker-образ frontend
-  - **Статус:** TODO
+  - **Статус:** DONE
   - **Файлы:** `[CREATE]` `frontend/Dockerfile.frontend`, `[CREATE]` `frontend/nginx.conf`, `[CREATE]` `frontend/.dockerignore`
   - **Детали:**
     - `Dockerfile.frontend` (контекст сборки — `frontend/`): стадия `build`: `FROM node:20-alpine AS build`, `WORKDIR /app`, `COPY package.json package-lock.json ./`, `RUN npm ci`, `COPY . .`, `RUN npm run build`. Финальная стадия: `FROM nginx:alpine`, `COPY nginx.conf /etc/nginx/conf.d/default.conf`, `COPY --from=build /app/dist /usr/share/nginx/html`, `EXPOSE 3000`.
