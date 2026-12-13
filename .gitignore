@@ -67,6 +67,9 @@ logs
 node_modules
 bower_components
 
+# Frontend build output (Vite)
+dist/
+
 *.sublime*
 
 psd
