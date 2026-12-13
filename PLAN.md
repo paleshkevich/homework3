@@ -149,7 +149,7 @@ OLLAMA_LLM_MODEL=             # переопределяет ollama.llm_model
     - `/api/ask` вызывает `/api/generate` с `stream: false`; `sources` — те же чанки, что были в промпте.
     - Тесты с `TestClient` и моками покрывают все перечисленные коды.
 - **[Шаг 7 | Исполнитель: deep-coder]**: Compose и Nginx
-  - **Статус:** TODO
+  - **Статус:** DONE
   - **Файлы:** `[MODIFY]` `docker-compose.yml`, `[MODIFY]` `nginx.conf`.
   - **Детали:** compose: backend с `build: {context: ./backend, dockerfile: Dockerfile.backend}`; том `${MD_HOST_PATH:-./data/md}:/data/md:ro`; порты через `${NGINX_PORT:-8080}`, `${BACKEND_PORT:-8000}`, `${FRONTEND_PORT:-3000}`, `${QDRANT_PORT:-6333}`; `extra_hosts: ["host.docker.internal:host-gateway"]`; healthcheck qdrant и `depends_on: condition: service_healthy` у backend; `OLLAMA_LLM_MODEL=${OLLAMA_LLM_MODEL:-}` в `environment` backend; контейнера Ollama нет. nginx.conf: обернуть в `events {}` и `http {}` либо монтировать в `/etc/nginx/conf.d/default.conf`; маршруты `/` -> frontend и `/api` -> backend не менять.
   - **Критерии выполнения:**
