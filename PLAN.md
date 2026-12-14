@@ -192,3 +192,38 @@
 - Созданы ADR-010 и записи в `DECISIONS.md`, `docs/ai/architecture.md`, `AGENTS.md`, `ReadMe.md`; в них указано, что автотестов фронтенда нет (ручная проверка).
 - Каждый шаг 1–6 принят только при выполнении всех его пунктов «Критерии выполнения».
 - Пункты раздела 4, требующие живых Ollama/Qdrant и UI (`/api/ask` с реальным ответом, блокировка формы, Network, `npm run dev`), проверяются в опциональной части шага 6 (B1–B5) и при отсутствии предусловий выносятся в отчёт как задача пользователя; остальные пункты раздела 4 проверяются обязательной частью шага 6 (A1–A8) и не зависят от Ollama.
+
+---
+
+## 5. Новая задача: исправление бага индексации и коммит (Шаги 7–8)
+
+**Задача:** `POST /api/index` всегда возвращает 502: в `backend/vector_db/indexer.py` (строка ~100) вызов `client.collection_exists(name=s.qdrant.collection)` использует неверное имя параметра; в `qdrant-client==1.12.1` (`backend/requirements.txt`) он называется `collection_name`. Пайплайн индексации (index_directory → chunker → Ollama /api/embed → upsert) в остальном рабочий и проверен end-to-end: 1-й прогон indexed=11/chunks=19, 2-й indexed=0/skipped=11.
+
+**ADR и ограничения (дословно из AGENTS.md):**
+- Никаких облачных сервисов (ADR-001).
+- Только Qdrant (ADR-002), схема payload: `content`, `metadata`, `embedding`.
+- Ollama только на хосте через `host.docker.internal:11434` (ADR-003).
+- Поток данных через Backend (ADR-005): парсер не пишет в Qdrant напрямую.
+- Инкрементальная индексация (ограничение №5 AGENTS.md).
+- Read-only доступ к документам: `/data/md` монтируется `:ro` (ADR-006/008).
+- Модель эмбеддингов строго `nomic-v1.5-f16:latest`, имя из `backend/config.yaml`, без хардкода в `.py` (ограничение №8 AGENTS.md).
+- Frontend только через `/api` (ADR-010).
+- Не менять: корневой `nginx.conf`, `docker-compose.yml`, `frontend/*`. Правка кода только в `backend/vector_db/indexer.py`.
+- Команды Windows PowerShell: `curl.exe` (не `curl`), `docker-compose` (не `docker compose`). Файлы править инструментами write/edit, не shell-heredoc.
+
+**Затрагиваемые файлы:**
+- `[MODIFY] backend/vector_db/indexer.py` — имя аргумента в вызове `collection_exists`.
+
+### Шаг 7 — Правка вызова collection_exists и живая проверка индексации
+- **Статус:** DONE
+- **Исполнитель:** fast-coder
+- **Файлы:** `backend/vector_db/indexer.py`
+- **Детали:** В `backend/vector_db/indexer.py` (строка ~100) заменить `name=s.qdrant.collection` на `collection_name=s.qdrant.collection` в вызове `client.collection_exists(...)`. Другие строки, `backend/config.yaml`, `docker-compose.yml`, `nginx.conf`, `frontend/*` не менять. Ограничения: Qdrant остаётся единственным хранилищем (ADR-002), Ollama только на хосте (ADR-003), документы только на чтение (`/data/md:ro`), индексация инкрементальная (без пересборки коллекции), имя модели эмбеддингов не хардкодить. Править инструментом edit, не shell-heredoc. После правки пересобрать backend: `docker-compose up -d --build` (строго с `-d`).
+- **Проверка:** `curl.exe -s -X POST http://localhost:8080/api/index` возвращает 200 и JSON с `indexed_files>0`; повторный вызов инкрементальный (`skipped_files>0`, `indexed_files=0`, без полной пересборки коллекции); `docker-compose logs --tail=50 backend` (без `-f`) не содержит трейсбеков.
+
+### Шаг 8 — Git commit
+- **Статус:** DONE
+- **Исполнитель:** fast-coder
+- **Файлы:** без изменений кода
+- **Детали:** Выполнить `git add backend/vector_db/indexer.py`, затем `git commit` с темой `Правка ошибки индексации` и коротким телом без кода: причина — имя параметра `collection_exists` в `qdrant-client` 1.12.1 `collection_name`, а не `name`; следствие — `POST /api/index` возвращал 502; исправление — имя аргумента приведено к сигнатуре библиотеки. В коммит НЕ включать `PLAN.md` и любые другие файлы, только `backend/vector_db/indexer.py`. Не менять `nginx.conf`, `docker-compose.yml`, `frontend/*`. Команды для Windows PowerShell; многострочное сообщение коммита передавать несколькими ключами `-m`, не heredoc.
+- **Проверка:** `git show --stat HEAD` показывает ровно один изменённый файл `backend/vector_db/indexer.py`; `git log -1 --format=%s` выводит `Правка ошибки индексации`.

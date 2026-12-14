@@ -97,7 +97,7 @@ def ensure_collection() -> None:
     """Создать коллекцию (768 / Cosine), если её нет. Повторный вызов — no-op."""
     client = _get_client()
     s = _get_settings()
-    if not client.collection_exists(name=s.qdrant.collection):
+    if not client.collection_exists(collection_name=s.qdrant.collection):
         client.create_collection(
             collection_name=s.qdrant.collection,
             vectors_config=VectorParams(size=VECTOR_SIZE, distance=Distance.COSINE),
