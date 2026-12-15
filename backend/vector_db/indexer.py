@@ -166,12 +166,19 @@ def _file_hash(path: str) -> str:
 
 
 def _existing_points(client: QdrantClient, collection: str, path: str):
-    """Все точки файла в Qdrant (id + metadata.file_hash) через scroll."""
-    points, _next = client.scroll(
-        collection_name=collection,
-        scroll_filter=_path_filter(path),
-        limit=1000,
-    )
+    """Все точки файла в Qdrant (id + metadata.file_hash) через scroll с пагинацией."""
+    points = []
+    offset = None
+    while True:
+        batch, offset = client.scroll(
+            collection_name=collection,
+            scroll_filter=_path_filter(path),
+            limit=256,
+            offset=offset,
+        )
+        points.extend(batch)
+        if offset is None:
+            break
     return points
 
 

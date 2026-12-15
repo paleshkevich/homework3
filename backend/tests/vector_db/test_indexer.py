@@ -59,7 +59,7 @@ class FakeQueryResponse:
 class FakeClient:
     """In-memory Qdrant: upsert/scroll/delete/query_points по FilterSelector."""
 
-    def __init__(self, existing: bool = True):
+    def __init__(self, existing: bool = True, scroll_page_size: Optional[int] = None):
         self.collection_exists_value = existing
         self.collections: List[str] = ["docs"] if existing else []
         self.points: Dict[str, FakePoint] = {}
@@ -67,10 +67,14 @@ class FakeClient:
         self.upsert_calls: List[list] = []
         self.delete_filters: List[str] = []
         self.query_calls = 0
+        # Пагинация scroll: размер части (None — отдать всё одним батчем по limit).
+        self.scroll_page_size = scroll_page_size
+        self.scroll_calls = 0
+        self.scroll_offsets: List[Optional[int]] = []
 
     # --- Qdrant API ---
-    def collection_exists(self, name):
-        return name in self.collections
+    def collection_exists(self, collection_name):
+        return collection_name in self.collections
 
     def create_collection(self, collection_name, vectors_config):
         self.create_collection_calls += 1
@@ -90,12 +94,23 @@ class FakeClient:
         )
 
     def scroll(self, collection_name, scroll_filter=None, limit=None, offset=None):
+        self.scroll_calls += 1
         if scroll_filter is None:
             pts = list(self.points.values())
         else:
             keep = set(self._match(scroll_filter))
             pts = [p for p in self.points.values() if p.id in keep]
-        return pts, None
+        page_size = (
+            self.scroll_page_size if self.scroll_page_size is not None else limit
+        )
+        if page_size is None:
+            self.scroll_offsets.append(None)
+            return pts, None
+        start = 0 if offset is None else offset
+        batch = pts[start : start + page_size]
+        next_offset = start + page_size if start + page_size < len(pts) else None
+        self.scroll_offsets.append(next_offset)
+        return batch, next_offset
 
     def query_points(self, collection_name, query, limit):
         self.query_calls += 1
@@ -224,7 +239,7 @@ def test_ensure_collection_creates_768_cosine(monkeypatch):
     created = {}
 
     class C:
-        def collection_exists(self, name):
+        def collection_exists(self, collection_name):
             return False
 
         def create_collection(self, collection_name, vectors_config):
@@ -509,3 +524,42 @@ def test_uuid5_ids_are_deterministic():
     id1 = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{path}#1"))
     assert id0 == id0_again
     assert id0 != id1
+
+
+# --- 9. Пагинация scroll в _existing_points (>1000 чанков) ---------------------
+
+
+def test_existing_points_collects_all_points_via_pagination():
+    """_existing_points собирает все точки файла через scroll с offset (частями)."""
+    client = FakeClient(scroll_page_size=1)
+    client.add_file_points("/data/md/big.md", "hash1", 2)
+    points = indexer._existing_points(client, "docs", "/data/md/big.md")
+    assert [p.id for p in points] == list(client.points.keys())
+    # ровно два scroll-вызова: первый вернул часть + не-None offset,
+    # второй — остаток + offset=None (конец пагинации)
+    assert client.scroll_calls == 2
+    assert client.scroll_offsets[0] is not None
+    assert client.scroll_offsets[1] is None
+
+
+def test_index_directory_skips_file_when_points_paginated(tmp_path, monkeypatch):
+    """Файл, чьи точки отдаются scroll частями, признаётся неизменённым (skipped)."""
+    d = tmp_path / "md"
+    d.mkdir()
+    f = d / "big.md"
+    f.write_text("# Big\n\nТекст большого файла.\n", "utf-8")
+    path = os.path.normpath(str(f))
+    real_hash = hashlib.sha256(f.read_bytes()).hexdigest()
+
+    client = FakeClient(scroll_page_size=1)
+    client.add_file_points(path, real_hash, 2)  # две части по 1 точке
+    monkeypatch.setattr(indexer, "_get_client", lambda: client)
+
+    report = indexer.index_directory(str(d))
+    assert report.skipped_files == 1
+    assert report.indexed_files == 0
+    assert report.deleted_files == 0
+    assert client.upsert_calls == []
+    assert client.delete_filters == []
+    # _existing_points (2 вызова) + _stored_paths (2 вызова) при page_size=1
+    assert client.scroll_calls == 4
