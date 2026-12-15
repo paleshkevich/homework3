@@ -154,6 +154,8 @@ def ask(body: AskRequest) -> AskResponse:
 
     501 — llm_model не задан; 502 — Ollama/Qdrant недоступны.
     `sources` — ровно те чанки, которые вошли в промпт.
+    Пустой результат поиска -> 200 с пояснением (контракт AskResponse
+    сохранён), Ollama /api/generate не вызывается вовсе.
     """
     s = load_settings()
     llm_model = s.ollama.llm_model
@@ -165,6 +167,17 @@ def ask(body: AskRequest) -> AskResponse:
         )
 
     chunks = _search_chunks(body.query, body.limit)
+    if not chunks:
+        # Пустой результат поиска — не ошибка запроса: 200 с понятным answer
+        # и sources=[] (фронтенд пропускает блок «Источники»), генерация LLM
+        # не выполняется вовсе.
+        return AskResponse(
+            answer=(
+                "По запросу ничего не найдено в базе документов. "
+                "Попробуйте переформулировать вопрос или выполните индексацию."
+            ),
+            sources=[],
+        )
     context = "\n\n---\n\n".join(
         f"[{c['metadata'].get('path', '')} | {c['metadata'].get('header', '')}]\n{c['content']}"
         for c in chunks

@@ -3,8 +3,9 @@
 Запуск из корня репозитория: python -m pytest backend/tests/test_api.py -v
 
 Qdrant, Ollama и конфиг мокаются: реальных сервисов и сети нет.
-Покрываются коды: 200 (контракты), 422 (валидация), 502 (сервисы недоступны),
-503 (параллельная индексация), 501 (llm_model не задан), 500 без трейсбека.
+Покрываются коды: 200 (контракты, в т.ч. пустой поиск в /api/ask -> 200 без
+вызова LLM), 422 (валидация), 502 (сервисы недоступны), 503 (параллельная
+индексация), 501 (llm_model не задан), 500 без трейсбека.
 """
 import os
 import sys
@@ -469,6 +470,26 @@ def test_ask_prompt_contains_chunks_and_sources_match(client, qdrant, ollama):
         assert src["path"] == point.payload["metadata"]["path"]
         assert src["header"] == point.payload["metadata"]["header"]
         assert point.payload["content"] in prompt
+
+
+def test_ask_empty_search_returns_200_without_llm_call(client, qdrant, ollama):
+    """Пустой поиск -> 200 с понятным answer, sources=[]; /api/generate не вызывается."""
+    qdrant.points = []  # Qdrant возвращает пустой список точек
+    ollama.calls.clear()
+    response = client.post("/api/ask", json={"query": "абракадабра", "limit": 5})
+    assert response.status_code == 200
+    data = response.json()
+    # контракт AskResponse сохранён
+    assert set(data.keys()) == {"answer", "sources"}
+    assert "не найдено" in data["answer"]
+    assert data["sources"] == []
+    # генерация не выполнялась вовсе
+    generate_calls = [c for c in ollama.calls if c["url"].endswith("/api/generate")]
+    assert generate_calls == []
+    # при этом поиск реально выполнялся: эмбеддинг ушёл в Ollama, запрос
+    # к Qdrant был сделан и вернул пустой список
+    assert [c for c in ollama.calls if c["url"].endswith("/api/embed")]
+    assert qdrant.last_query is not None
 
 
 def test_ask_llm_model_empty_501(client, qdrant, ollama, monkeypatch):
