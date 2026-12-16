@@ -51,7 +51,8 @@ curl -I http://localhost:8080
 - [ADR-002] Используется Qdrant как векторное хранилище
 - [ADR-003] Ollama запущен на хосте через host.docker.internal
 - [ADR-005] Поток данных через Backend
-- [ADR-006] Директория /data/md монтируется как read-only
+- [ADR-007] Каталоги `parser/` и `vector_db/` перенесены в `backend/`, контекст сборки backend — `./backend`
+- [ADR-008] Путь к документам на хосте задаётся MD_HOST_PATH, монтирование в контейнер /data/md read-only (заменяет ADR-006)
 - [ADR-010] Фронтенд — Vite + React, запросы только по относительному `/api`, статика в multistage-образе `node:20-alpine` → `nginx:alpine` на порту 3000
 
 > **Внимание:** Все изменения в документации должны соответствовать ADR-001-ADR-010. Проверьте, что:
