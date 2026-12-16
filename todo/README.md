@@ -36,18 +36,18 @@
 
 | № | Файл | Название | Этап | Приоритет | Исполнитель | Статус | Ключевые файлы |
 |---|------|----------|------|-----------|-------------|--------|----------------|
-| 01 | ToDo-01.md | Таймауты проксирования в корневом nginx | A: Стабильность | P0 | fast-coder | [ ] | `nginx.conf` |
-| 02 | ToDo-02.md | Guard пустого контекста в /api/ask | A: Стабильность | P0 | deep-coder | [ ] | `backend/routes.py`, `backend/tests/test_api.py` |
-| 03 | ToDo-03.md | Пагинация scroll в _existing_points | A: Стабильность | P0 | deep-coder | [ ] | `backend/vector_db/indexer.py`, `backend/tests/vector_db/test_indexer.py` |
-| 04 | ToDo-04.md | Убрать процессные артефакты из git | B: Гигиена | P1 | fast-coder | [ ] | `PLAN.md`, `PLAN.first.step.md`, `.gitignore` |
-| 05 | ToDo-05.md | Дедупликация regex заголовков | B: Гигиена | P1 | fast-coder | [ ] | `backend/parser/chunker.py` |
-| 06 | ToDo-06.md | Разделить prod- и dev-зависимости | B: Гигиена | P1 | deep-coder | [ ] | `backend/requirements*.txt`, `backend/Dockerfile.backend` |
-| 07 | ToDo-07.md | Почистить .gitignore | B: Гигиена | P1 | fast-coder | [ ] | `.gitignore` |
-| 08 | ToDo-08.md | Консистентность документации (ADR, ReadMe) | B: Гигиена | P1 | architect | [ ] | `ReadMe.md`, `docs/ai/ADR-003/004`, `AGENTS.md` |
-| 09 | ToDo-09.md | Кэширование настроек (load_settings) | C: Улучшения | P2 | deep-coder | [ ] | `backend/settings.py`, `backend/tests/test_settings.py` |
-| 10 | ToDo-10.md | Пробросы портов только на loopback | C: Улучшения | P2 | deep-coder | [ ] | `docker-compose.yml`, `docs/ai/ADR-003` |
-| 11 | ToDo-11.md | Restart-политики сервисов | C: Улучшения | P2 | fast-coder | [ ] | `docker-compose.yml` |
-| 12 | ToDo-12.md | Однопроходная индексация [бэклог] | C: Улучшения | P2 | deep-coder | [ ] | `backend/vector_db/indexer.py` |
+| 01 | ToDo-01.md | Таймауты проксирования в корневом nginx | A: Стабильность | P0 | fast-coder | [x] | `nginx.conf` |
+| 02 | ToDo-02.md | Guard пустого контекста в /api/ask | A: Стабильность | P0 | deep-coder | [x] | `backend/routes.py`, `backend/tests/test_api.py` |
+| 03 | ToDo-03.md | Пагинация scroll в _existing_points | A: Стабильность | P0 | deep-coder | [x] | `backend/vector_db/indexer.py`, `backend/tests/vector_db/test_indexer.py` |
+| 04 | ToDo-04.md | Убрать процессные артефакты из git | B: Гигиена | P1 | fast-coder | [x] | `PLAN.md`, `PLAN.first.step.md`, `.gitignore` |
+| 05 | ToDo-05.md | Дедупликация regex заголовков | B: Гигиена | P1 | fast-coder | [x] | `backend/parser/chunker.py` |
+| 06 | ToDo-06.md | Разделить prod- и dev-зависимости | B: Гигиена | P1 | deep-coder | [x] | `backend/requirements*.txt`, `backend/Dockerfile.backend` |
+| 07 | ToDo-07.md | Почистить .gitignore | B: Гигиена | P1 | fast-coder | [x] | `.gitignore` |
+| 08 | ToDo-08.md | Консистентность документации (ADR, ReadMe) | B: Гигиена | P1 | architect | [x] | `ReadMe.md`, `docs/ai/ADR-003/004`, `AGENTS.md` |
+| 09 | ToDo-09.md | Кэширование настроек (load_settings) | C: Улучшения | P2 | deep-coder | [x] | `backend/settings.py`, `backend/tests/test_settings.py` |
+| 10 | ToDo-10.md | Пробросы портов только на loopback | C: Улучшения | P2 | deep-coder | [x] | `docker-compose.yml`, `docs/ai/ADR-003` |
+| 11 | ToDo-11.md | Restart-политики сервисов | C: Улучшения | P2 | fast-coder | [x] | `docker-compose.yml` |
+| 12 | ToDo-12.md | Однопроходная индексация [бэклог] | C: Улучшения | P2 | deep-coder | [x] | `backend/vector_db/indexer.py` |
 
 ## Конфликты по файлам
 
