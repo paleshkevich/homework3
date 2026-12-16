@@ -2,7 +2,7 @@ services:
   qdrant:
     image: qdrant/qdrant:latest
     ports:
-      - "${QDRANT_PORT:-6333}:6333"
+      - "127.0.0.1:${QDRANT_PORT:-6333}:6333"
     environment:
       QDRANT__STORAGE__DATA_PATH: /var/lib/qdrant
     volumes:
@@ -19,7 +19,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile.backend
     ports:
-      - "${BACKEND_PORT:-8000}:8000"
+      - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
     volumes:
       - ${MD_HOST_PATH:-./data/md}:/data/md:ro
     environment:
@@ -37,14 +37,14 @@ services:
       context: ./frontend
       dockerfile: Dockerfile.frontend
     ports:
-      - "${FRONTEND_PORT:-3000}:3000"
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
     depends_on:
       - backend
 
   nginx:
     image: nginx:latest
     ports:
-      - "${NGINX_PORT:-8080}:80"
+      - "127.0.0.1:${NGINX_PORT:-8080}:80"
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
