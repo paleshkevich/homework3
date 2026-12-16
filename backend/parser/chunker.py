@@ -24,8 +24,6 @@ MAX_CHUNK_SIZE = 1600
 
 # Приближение ~4 символа на токен: 1600 символов ~ 400 токенов на чанк.
 
-_HEADING_RE = re.compile(r"^(#{1,6})\s+(.*\S)\s*$")
-
 _FENCE_RE = re.compile(r"^(\s*)(`{3,}|~{3,})")
 
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?…])\s+")
@@ -132,12 +130,13 @@ def chunk_file(path: str, text: str) -> List[Chunk]:
             elif marker == fence_marker:
                 in_fence = False
         if not in_fence:
-            if _HEADING_RE.match(line):
+            meta = extract_metadata(line)
+            if meta["level"] > 0:
                 flush_section()
                 section = []
-                # Текст заголовка берём через extract_metadata (единый
+                # Текст заголовка берём из extract_metadata (единый
                 # источник правил заголовков для чанкера и индексатора).
-                header = str(extract_metadata(line)["header"])
+                header = str(meta["header"])
                 continue
         section.append(line)
 
