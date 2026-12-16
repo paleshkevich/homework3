@@ -2,6 +2,7 @@
 
 Запуск из корня репозитория: python -m pytest backend/tests/test_settings.py -v
 """
+import builtins
 import importlib
 import os
 import sys
@@ -18,6 +19,18 @@ import settings  # noqa: E402
 # Исключения и функции берём через settings.<name>: тест
 # test_config_path_default_is_app_config перезагружает модуль, и имена,
 # захваченные из модуля до перезагрузки, указывали бы на устаревший объект.
+
+
+@pytest.fixture(autouse=True)
+def reset_settings_cache_fixture():
+    """Изоляция тестов от кэша настроек: сброс до и после каждого теста.
+
+    Тесты подменяют CONFIG_PATH через monkeypatch; без сброса кэша
+    load_settings() вернул бы настройки, прочитанные предыдущим тестом.
+    """
+    settings.reset_settings_cache()
+    yield
+    settings.reset_settings_cache()
 
 
 @pytest.fixture()
@@ -167,3 +180,105 @@ def test_load_config_compat_for_indexer(config_path, monkeypatch):
     # indexer.py обращается к этим ключам напрямую через settings.load_config()
     assert config["qdrant"]["host"] and config["qdrant"]["port"]
     assert config["ollama"]["host"] and config["ollama"]["model"]
+
+
+# --- Кэш настроек ---------------------------------------------------------------
+
+
+def test_load_settings_cache_returns_same_object(config_path, monkeypatch):
+    """Два вызова load_settings() возвращают один и тот же объект (identity)."""
+    monkeypatch.delenv("OLLAMA_LLM_MODEL", raising=False)
+    write_config(config_path, FULL_CONFIG)
+    first = settings.load_settings()
+    second = settings.load_settings()
+    assert first is second
+
+
+def test_load_settings_cache_does_not_reread_file(config_path, monkeypatch):
+    """Повторный вызов load_settings() не открывает config.yaml (мок builtins.open)."""
+    monkeypatch.delenv("OLLAMA_LLM_MODEL", raising=False)
+    write_config(config_path, FULL_CONFIG)
+    settings.load_settings()  # первый вызов читает файл и заполняет кэш
+
+    real_open = builtins.open
+    opened = []
+
+    def counting_open(file, *args, **kwargs):
+        opened.append(file)
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", counting_open)
+    try:
+        settings.load_settings()  # второй вызов — из кэша
+    finally:
+        monkeypatch.undo()
+
+    assert opened == []  # файл не открывался ни разу
+
+    # изменение файла на диске не влияет на кэшированные настройки
+    write_config(config_path, FULL_CONFIG.replace("embed-test-model", "changed-model"))
+    s = settings.load_settings()
+    assert s.ollama.model == "embed-test-model"
+
+
+def test_reset_settings_cache_rereads_config(config_path, monkeypatch):
+    """reset_settings_cache() + изменённый CONFIG_PATH -> настройки читаются заново."""
+    monkeypatch.delenv("OLLAMA_LLM_MODEL", raising=False)
+    write_config(config_path, FULL_CONFIG)
+    first = settings.load_settings()
+    assert first.ollama.model == "embed-test-model"
+
+    settings.reset_settings_cache()
+
+    # меняем содержимое того же config.yaml
+    write_config(config_path, FULL_CONFIG.replace("embed-test-model", "new-embed-model"))
+    second = settings.load_settings()
+    assert second.ollama.model == "new-embed-model"
+    assert second is not first
+
+
+def test_reset_settings_cache_respects_new_config_path(config_path, tmp_path, monkeypatch):
+    """Сброс кэша учитывает новую CONFIG_PATH (подмена пути через monkeypatch)."""
+    monkeypatch.delenv("OLLAMA_LLM_MODEL", raising=False)
+    write_config(config_path, FULL_CONFIG)
+    settings.load_settings()
+
+    other_path = os.path.join(str(tmp_path), "other-config.yaml")
+    write_config(
+        other_path,
+        """
+        ollama:
+          host: other-host:11434
+          model: other-embed-model
+        qdrant:
+          host: qdrant:6333
+          port: 6333
+          collection: other-docs
+        docs:
+          path: /data/md
+        """,
+    )
+    monkeypatch.setattr(settings, "CONFIG_PATH", other_path)
+    settings.reset_settings_cache()
+    s = settings.load_settings()
+    assert s.ollama.model == "other-embed-model"
+    assert s.qdrant.collection == "other-docs"
+
+
+def test_build_settings_called_once_per_directory_index(config_path, monkeypatch):
+    """Кэш: _build_settings вызывается один раз независимо от числа load_settings()."""
+    monkeypatch.delenv("OLLAMA_LLM_MODEL", raising=False)
+    write_config(config_path, FULL_CONFIG)
+
+    calls = []
+    real_build = settings._build_settings
+
+    def counting_build():
+        calls.append(1)
+        return real_build()
+
+    monkeypatch.setattr(settings, "_build_settings", counting_build)
+    for _ in range(5):
+        s = settings.load_settings()
+    assert len(calls) == 1
+    assert s.ollama.model == "embed-test-model"

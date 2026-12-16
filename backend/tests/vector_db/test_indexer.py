@@ -34,12 +34,19 @@ VECTOR = [0.1] * 768
 
 @pytest.fixture(autouse=True)
 def real_config(monkeypatch):
-    """CONFIG_PATH -> backend/config.yaml репозитория (по умолчанию /app, только в контейнере)."""
+    """CONFIG_PATH -> backend/config.yaml репозитория (по умолчанию /app, только в контейнере).
+
+    После подмены CONFIG_PATH сбрасываем кэш настроек, чтобы load_settings()
+    прочитала свежий путь (иначе вернулись бы настройки предыдущего теста).
+    """
     import settings
 
     monkeypatch.setattr(
         settings, "CONFIG_PATH", os.path.join(BACKEND_DIR, "config.yaml")
     )
+    settings.reset_settings_cache()
+    yield
+    settings.reset_settings_cache()
 
 
 # --- Мок Qdrant --------------------------------------------------------------
@@ -514,6 +521,25 @@ def test_models_from_settings_not_hardcoded(monkeypatch):
     embed(["текст"])
     assert mock.calls[0]["json"]["model"] == "custom-embed-model"
     assert mock.calls[0]["url"] == "http://mock-ollama:9999/api/embed"
+
+
+def test_index_directory_reads_config_once(monkeypatch, docs_dir, fake_client, ollama):
+    """Кэш настроек: при индексации каталога config.yaml читается ровно один раз."""
+    import settings
+
+    monkeypatch.delenv("OLLAMA_LLM_MODEL", raising=False)
+    calls = []
+    real_build = settings._build_settings
+
+    def counting_build():
+        calls.append(1)
+        return real_build()
+
+    monkeypatch.setattr(settings, "_build_settings", counting_build)
+    report = index_directory(str(docs_dir))
+
+    assert report.indexed_files == 3
+    assert len(calls) == 1  # кэш: один раз на весь каталог из 3 файлов
 
 
 def test_uuid5_ids_are_deterministic():

@@ -8,7 +8,9 @@
 """
 
 import os
+import threading
 from dataclasses import dataclass
+from typing import Optional
 
 import yaml
 
@@ -103,8 +105,8 @@ def _strip_port(host: str) -> str:
     return host
 
 
-def load_settings() -> Settings:
-    """Прочитать config.yaml и собрать Settings.
+def _build_settings() -> Settings:
+    """Собрать Settings из config.yaml (без кэша — внутренняя функция).
 
     Приоритет для `ollama.llm_model`: env `OLLAMA_LLM_MODEL` > `config.yaml`;
     пустое или незаданное env-значение игнорируется. `llm_model` может быть
@@ -141,3 +143,36 @@ def load_settings() -> Settings:
         ),
         docs=DocsSettings(path=docs_path),
     )
+
+
+# --- Кэш настроек -------------------------------------------------------------
+
+_settings_cache: Optional[Settings] = None
+_settings_lock = threading.Lock()
+
+
+def load_settings() -> Settings:
+    """Считать и закэшировать настройки; повторные вызовы — из кэша.
+
+    `CONFIG_PATH` читается при первом обращении (не на импорте), поэтому
+    тесты могут подменить путь через monkeypatch. Изменение `CONFIG_PATH`
+    требует явного `reset_settings_cache()`.
+    """
+    global _settings_cache
+    if _settings_cache is not None:
+        return _settings_cache
+    with _settings_lock:
+        if _settings_cache is None:
+            _settings_cache = _build_settings()
+        return _settings_cache
+
+
+def reset_settings_cache() -> None:
+    """Сброс кэша (тесты, смена CONFIG_PATH).
+
+    Консистентно с `indexer._reset_client()`: после сброса настроек и клиента
+    `_get_client()` пересоздаётся из свежих настроек.
+    """
+    global _settings_cache
+    with _settings_lock:
+        _settings_cache = None
