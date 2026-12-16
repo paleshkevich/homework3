@@ -14,7 +14,7 @@
 - **Оркестрация:** Docker Compose (`docker-compose.yml`)
 
 ## Структура репозитория
-- `backend/` — FastAPI-приложение (`main.py`, `routes.py`, `settings.py`, `models/`, `config.yaml`, `Dockerfile.backend`, `requirements.txt`); контекст сборки backend (ADR-007)
+- `backend/` — FastAPI-приложение (`main.py`, `routes.py`, `settings.py`, `models/`, `config.yaml`, `Dockerfile.backend`, `requirements.txt`, `requirements-dev.txt`); контекст сборки backend (ADR-007)
 - `backend/parser/` — разбиение MD-файлов на чанки (`chunker.py`) и извлечение метаданных (`metadata.py`)
 - `backend/vector_db/` — логика работы с векторным хранилищем (`indexer.py`)
 - `frontend/` — клиентское приложение на React, сборка Vite (`src/` → `main.jsx`, `App.jsx`, `App.css`, `api.js`; `index.html`, `vite.config.js`, `package.json`, `package-lock.json`, `nginx.conf`, `Dockerfile.frontend`; ADR-010)
@@ -55,5 +55,6 @@
 
 ## Definition of Done (перед завершением задачи)
 1. Код не нарушает требования локальности и ограничения из ADR-001 — ADR-010.
-2. Конфигурации, порты и пути монтирования (`${MD_HOST_PATH:-./data/md}:/data/md:ro`, `qdrant:6333`, `host.docker.internal:11434`) не сломаны.
+2. Конфигурации, порты и пути монтирования (`${MD_HOST_PATH:-./data/md}:/data/md:ro`, `qdrant:6333`, `host.docker.internal:11434`) не сломаны; порты публикуются только на `127.0.0.1` (ADR-003, ToDo-10).
 3. При изменении архитектуры или добавлении новых компонентов создан или обновлён соответствующий ADR в `docs/ai/` и запись в `DECISIONS.md`.
+4. Backend-правки: `python -m pytest backend/tests -v` зелёные (после `pip install -r backend/requirements-dev.txt`).
