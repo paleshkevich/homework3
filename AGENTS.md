@@ -43,6 +43,7 @@
 - Фронтенд (dev-сервер, ADR-010): `cd frontend && npm install && npm run dev` → http://localhost:5173 (`/api` проксируется на `http://localhost:8000`, нужен запущенный backend). Порт `3000` — это контейнер `frontend`, порт `8080` — корневой nginx.
 - Сборка фронтенда локально: `cd frontend && npm run build` (результат в `frontend/dist/`, в Docker копируется в образ `nginx:alpine`)
 - Тесты парсера (из корня репозитория): `python -m pytest backend/tests/parser -v`
+- Dev-зависимости для тестов на хосте (prod-зависимости + pytest, httpx): `pip install -r backend/requirements-dev.txt`; полный набор тестов: `python -m pytest backend/tests -v`
 - Автотестов фронтенда нет — проверка ручная (ADR-010).
 - *(При добавлении тестов и линтеров — дописать сюда актуальные команды `pytest` / `ruff`)*
 
