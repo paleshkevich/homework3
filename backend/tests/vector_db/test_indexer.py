@@ -73,6 +73,7 @@ class FakeClient:
         self.create_collection_calls = 0
         self.upsert_calls: List[list] = []
         self.delete_filters: List[str] = []
+        self.delete_ids: List[List[str]] = []
         self.query_calls = 0
         # Пагинация scroll: размер части (None — отдать всё одним батчем по limit).
         self.scroll_page_size = scroll_page_size
@@ -93,14 +94,28 @@ class FakeClient:
             self.points[p.id] = p
 
     def delete(self, collection_name, points_selector):
-        matched = self._match(points_selector.filter)
+        if hasattr(points_selector, "filter"):
+            # FilterSelector: удаляем по фильтру metadata.path.
+            matched = self._match(points_selector.filter)
+            self.delete_filters.append(
+                points_selector.filter.must[0].match.value
+            )
+        else:
+            # PointIdsSelector: удаляем по явному списку id.
+            matched = list(points_selector.points)
+            self.delete_ids.append(sorted(matched))
         for pid in matched:
             self.points.pop(pid, None)
-        self.delete_filters.append(
-            points_selector.filter.must[0].match.value
-        )
 
-    def scroll(self, collection_name, scroll_filter=None, limit=None, offset=None):
+    def scroll(
+        self,
+        collection_name,
+        scroll_filter=None,
+        limit=None,
+        offset=None,
+        with_payload=True,
+        with_vectors=False,
+    ):
         self.scroll_calls += 1
         if scroll_filter is None:
             pts = list(self.points.values())
@@ -390,9 +405,14 @@ def test_changed_file_replaced_others_untouched(fake_client, ollama, docs_dir):
         for pid, p in fake_client.points.items()
         if p.payload["metadata"]["path"] == path_b
     ]
-    assert b_ids  # точки b.md есть
-
-    fake_client.delete_filters.clear()
+    path_a = _norm(os.path.join(str(docs_dir), "a.md"))
+    a_ids = sorted(
+        pid
+        for pid, p in fake_client.points.items()
+        if p.payload["metadata"]["path"] == path_a
+    )
+    assert a_ids
+    fake_client.delete_ids.clear()
     fake_client.upsert_calls.clear()
     # меняем a.md
     (docs_dir / "a.md").write_text("# A\n\nСовсем другой текст A.\n", "utf-8")
@@ -400,9 +420,9 @@ def test_changed_file_replaced_others_untouched(fake_client, ollama, docs_dir):
     assert report.indexed_files == 1
     assert report.skipped_files == 2
 
-    # delete вызван ровно по фильтру metadata.path == path_a
-    path_a = _norm(os.path.join(str(docs_dir), "a.md"))
-    assert fake_client.delete_filters == [path_a]
+    # delete вызван ровно один раз, по списку id точек a.md (без фильтра)
+    assert fake_client.delete_ids == [a_ids]
+    assert fake_client.delete_filters == []
     # точки a.md заменены на новые (1 чанк вместо 2)
     a_points = [
         p
@@ -436,9 +456,12 @@ def test_removed_file_points_deleted(fake_client, ollama, docs_dir):
     ]
     assert c_ids
     os.remove(os.path.join(str(docs_dir), "sub", "c.md"))
+    fake_client.delete_ids.clear()
     report = index_directory(str(docs_dir))
     assert report.deleted_files == 1
     assert report.indexed_files == 0
+    # пропавший файл удаляется одним delete по списку id точек
+    assert fake_client.delete_ids == [sorted(c_ids)]
     assert all(pid not in fake_client.points for pid in c_ids)
     # остальные файлы на месте
     path_a = _norm(os.path.join(str(docs_dir), "a.md"))
@@ -552,40 +575,151 @@ def test_uuid5_ids_are_deterministic():
     assert id0 != id1
 
 
-# --- 9. Пагинация scroll в _existing_points (>1000 чанков) ---------------------
+# --- 9. Однопроходная индексация: снапшот, батчи, локальные сравнения ---------
 
 
-def test_existing_points_collects_all_points_via_pagination():
-    """_existing_points собирает все точки файла через scroll с offset (частями)."""
-    client = FakeClient(scroll_page_size=1)
-    client.add_file_points("/data/md/big.md", "hash1", 2)
-    points = indexer._existing_points(client, "docs", "/data/md/big.md")
-    assert [p.id for p in points] == list(client.points.keys())
-    # ровно два scroll-вызова: первый вернул часть + не-None offset,
-    # второй — остаток + offset=None (конец пагинации)
+def test_collection_snapshot_builds_file_state_via_pagination():
+    """_collection_snapshot: path -> {file_hash, point_ids} одним scroll-циклом."""
+    client = FakeClient(scroll_page_size=2)
+    client.add_file_points("/data/md/a.md", "hash_a", 3)  # 3 точки -> 2 страницы
+    client.add_file_points("/data/md/b.md", "hash_b", 1)
+    snapshot = indexer._collection_snapshot(client, "docs")
+
+    assert set(snapshot) == {"/data/md/a.md", "/data/md/b.md"}
+    state_a = snapshot["/data/md/a.md"]
+    assert state_a.file_hash == "hash_a"
+    assert sorted(state_a.point_ids) == sorted(client.points.keys() - {
+        pid
+        for pid, p in client.points.items()
+        if p.payload["metadata"]["path"] == "/data/md/b.md"
+    })
+    assert snapshot["/data/md/b.md"].file_hash == "hash_b"
+
+    # один scroll-цикл с пагинацией: страницы по 2, последний offset — None
     assert client.scroll_calls == 2
-    assert client.scroll_offsets[0] is not None
-    assert client.scroll_offsets[1] is None
+    assert client.scroll_offsets[-1] is None
 
 
-def test_index_directory_skips_file_when_points_paginated(tmp_path, monkeypatch):
-    """Файл, чьи точки отдаются scroll частями, признаётся неизменённым (skipped)."""
+def test_index_directory_unchanged_files_snapshot_is_O1(
+    fake_client, ollama, docs_dir
+):
+    """Снапшот собирается O(1) scroll-циклом; skip не ходит в Qdrant пофайлово."""
+    index_directory(str(docs_dir))
+    # 3 файла, по 1–2 точки: снапшот укладывается в одну страницу по 256.
+    snapshot_calls = fake_client.scroll_calls
+    assert snapshot_calls <= 2  # 1 цикл (1 вызов) + запас на границу страницы
+
+    fake_client.scroll_calls = 0
+    fake_client.scroll_offsets.clear()
+    report = index_directory(str(docs_dir))
+    assert report.skipped_files == 3
+    assert report.indexed_files == 0
+    # На N=3 неизменённых файлах scroll вызван не O(N) раз: один цикл снапшота.
+    assert fake_client.scroll_calls == 1
+    assert fake_client.delete_ids == []
+    assert fake_client.delete_filters == []
+
+
+def test_skip_makes_no_qdrant_calls_per_file(fake_client, ollama, docs_dir, monkeypatch):
+    """При skip в цикле нет ни scroll, ни delete, ни upsert по файлу."""
+    index_directory(str(docs_dir))
+    calls_log = []
+
+    def guard(*args, **kwargs):
+        calls_log.append(args[0] if args else kwargs)
+        raise AssertionError("Qdrant-операция не ожидается на skip-файле")
+
+    # следующий index_directory должен ограничиться единственным scroll-циклом
+    fake_client.scroll_calls = 0
+    real_scroll = fake_client.scroll
+
+    def counting_scroll(*args, **kwargs):
+        calls_log.append("scroll")
+        return real_scroll(*args, **kwargs)
+
+    monkeypatch.setattr(fake_client, "scroll", counting_scroll)
+    monkeypatch.setattr(fake_client, "upsert", guard)
+    monkeypatch.setattr(fake_client, "delete", guard)
+
+    report = index_directory(str(docs_dir))
+    assert report.skipped_files == 3
+    # один scroll-цикл снапшота, никаких write-операций
+    assert calls_log.count("scroll") == 1
+    assert "upsert" not in calls_log
+    assert "delete" not in calls_log or all(c == "scroll" for c in calls_log)
+
+
+def test_changed_file_delete_uses_single_point_ids_call(fake_client, ollama, docs_dir):
+    """Изменённый файл: ровно один delete по списку id из снапшота."""
+    index_directory(str(docs_dir))
+    path_a = _norm(os.path.join(str(docs_dir), "a.md"))
+    a_ids = sorted(
+        pid
+        for pid, p in fake_client.points.items()
+        if p.payload["metadata"]["path"] == path_a
+    )
+
+    fake_client.delete_ids.clear()
+    (docs_dir / "a.md").write_text("# A\n\nДругой текст.\n", "utf-8")
+    report = index_directory(str(docs_dir))
+
+    assert report.indexed_files == 1
+    assert fake_client.delete_ids == [a_ids]  # один вызов, явный список id
+    remaining_a = [
+        p
+        for p in fake_client.points.values()
+        if p.payload["metadata"]["path"] == path_a
+    ]
+    # старые точки (2) удалены, записана одна новая
+    assert len(remaining_a) == 1
+
+
+def test_upsert_batching(tmp_path, fake_client, ollama):
+    """Файл с >UPSERT_BATCH_SIZE чанков пишется порциями по 128 точек."""
+    from vector_db.indexer import UPSERT_BATCH_SIZE
+
     d = tmp_path / "md"
     d.mkdir()
-    f = d / "big.md"
-    f.write_text("# Big\n\nТекст большого файла.\n", "utf-8")
-    path = os.path.normpath(str(f))
-    real_hash = hashlib.sha256(f.read_bytes()).hexdigest()
+    # ~24 секции по 200 символов -> >128 чанков не выйдет;
+    # проще: 130 секций по 100 символов -> 130 чанков.
+    sections = "\n\n".join(
+        f"## S{i}\n\n{'x' * 100}\n" for i in range(UPSERT_BATCH_SIZE + 2)
+    )
+    (d / "huge.md").write_text(f"# Huge\n\n{sections}\n", "utf-8")
 
-    client = FakeClient(scroll_page_size=1)
-    client.add_file_points(path, real_hash, 2)  # две части по 1 точке
-    monkeypatch.setattr(indexer, "_get_client", lambda: client)
+    report = index_directory(str(d))
+    assert report.indexed_files == 1
+    chunks = UPSERT_BATCH_SIZE + 2
+    assert report.chunks == chunks
+    # 130 чанков -> 2 upsert-батча: 128 + 2
+    assert [len(b) for b in fake_client.upsert_calls] == [UPSERT_BATCH_SIZE, 2]
+    assert sum(len(b) for b in fake_client.upsert_calls) == chunks
 
-    report = indexer.index_directory(str(d))
-    assert report.skipped_files == 1
-    assert report.indexed_files == 0
+
+def test_snapshot_paths_vs_seen_paths_compute_stale(fake_client, ollama, docs_dir):
+    """Пропавшие файлы: разность множеств, один delete по id из снапшота."""
+    index_directory(str(docs_dir))
+    path_c = _norm(os.path.join(str(docs_dir), "sub", "c.md"))
+    c_ids = sorted(
+        pid
+        for pid, p in fake_client.points.items()
+        if p.payload["metadata"]["path"] == path_c
+    )
+
+    fake_client.delete_ids.clear()
+    os.remove(os.path.join(str(docs_dir), "sub", "c.md"))
+    report = index_directory(str(docs_dir))
+
+    assert report.deleted_files == 1
+    assert report.skipped_files == 2
+    assert fake_client.delete_ids == [c_ids]
+
+
+def test_report_fields_unchanged(fake_client, ollama, docs_dir):
+    """IndexReport прежний: indexed/skipped/deleted/chunks, errors списком."""
+    report = index_directory(str(docs_dir))
+    assert report.indexed_files == 3
+    assert report.skipped_files == 0
     assert report.deleted_files == 0
-    assert client.upsert_calls == []
-    assert client.delete_filters == []
-    # _existing_points (2 вызова) + _stored_paths (2 вызова) при page_size=1
-    assert client.scroll_calls == 4
+    assert report.chunks == 4
+    assert report.errors == []

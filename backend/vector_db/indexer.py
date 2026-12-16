@@ -7,11 +7,14 @@
 Имена моделей и подключения берутся из `backend/config.yaml` через
 `settings.load_settings()`, без хардкода в коде.
 
-Инкрементальность: sha256 содержимого файла сравнивается с
-`metadata.file_hash` существующих точек в Qdrant:
+Инкрементальность: перед обходом каталога одним пагинированным scroll
+строится снапшот коллекции (path -> file_hash + id точек); дальше хеши
+сравниваются локально, без обращений к Qdrant в цикле по файлам:
 - совпал     -> файл пропускается (skipped);
-- изменился  -> старые точки файла удаляются, записываются новые;
-- файл пропал из каталога -> его точки удаляются.
+- изменился  -> точки файла удаляются одним delete по списку id,
+               новые чанки пишутся батч-апсертами;
+- файл пропал из каталога -> его точки удаляются
+               (снапшот-пути минус пройденные пути).
 """
 
 import hashlib
@@ -28,6 +31,7 @@ from qdrant_client.models import (
     Filter,
     FilterSelector,
     MatchValue,
+    PointIdsList,
     PointStruct,
     VectorParams,
 )
@@ -39,6 +43,8 @@ from settings import load_settings
 
 EMBED_BATCH_SIZE = 32
 EMBED_MAX_RETRIES = 3
+UPSERT_BATCH_SIZE = 128
+SCROLL_PAGE_SIZE = 256
 VECTOR_SIZE = 768
 MD_SUFFIX = ".md"
 
@@ -56,6 +62,19 @@ class IndexReport:
     deleted_files: int = 0
     chunks: int = 0
     errors: List[str] = field(default_factory=list)
+
+
+@dataclass
+class FileState:
+    """Состояние файла в коллекции на момент снапшота.
+
+    `file_hash` — metadata.file_hash его точек (у всех точек файла он
+    совпадает: точки пишутся атомарно одним upsert); `point_ids` — id точек
+    файла для батч-удаления без повторного scroll.
+    """
+
+    file_hash: Optional[str]
+    point_ids: List[str] = field(default_factory=list)
 
 
 # --- Ленивые клиенты (без сетевых вызовов на уровне модуля) ----------------
@@ -189,7 +208,12 @@ def _upsert_chunks(
     file_hash: str,
     text: str,
 ) -> int:
-    """Чанкование -> эмбеддинги -> upsert точек. Возвращает число чанков."""
+    """Чанкование -> эмбеддинги -> upsert точек батчами по UPSERT_BATCH_SIZE.
+
+    Возвращает число записанных чанков. Один upsert на файл — это отдельная
+    сетевая операция на каждый батч, поэтому файлы со многими чанками не
+    упираются в лимит размера запроса.
+    """
     chunks = chunk_file(path, text)
     if not chunks:
         return 0
@@ -211,7 +235,11 @@ def _upsert_chunks(
         )
         for c, vector in zip(chunks, vectors)
     ]
-    client.upsert(collection_name=collection, points=points)
+    for start in range(0, len(points), UPSERT_BATCH_SIZE):
+        client.upsert(
+            collection_name=collection,
+            points=points[start : start + UPSERT_BATCH_SIZE],
+        )
     return len(points)
 
 
@@ -221,15 +249,22 @@ def _upsert_chunks(
 def index_directory(root: str) -> IndexReport:
     """Инкрементальная индексация каталога .md-файлов.
 
+    Однопроходная схема: перед циклом по файлам один пагинированный scroll
+    собирает снапшот коллекции (path -> file_hash + id точек), дальше все
+    сравнения локальны:
     - совпал sha256 -> пропуск;
-    - изменился     -> удаление старых точек файла, запись новых;
-    - файл пропал   -> удаление его точек из Qdrant.
+    - изменился     -> точки файла удаляются одним delete по списку id,
+                       новые чанки пишутся батч-апсертами;
+    - файл пропал   -> его точки удаляются (снапшот-пути минус пройденные).
     """
     ensure_collection()
     client = _get_client()
     s = _get_settings()
     collection = s.qdrant.collection
     report = IndexReport()
+
+    # 1. Снапшот коллекции: один scroll-цикл вместо N точечных запросов.
+    snapshot = _collection_snapshot(client, collection)
 
     seen_paths = set()
     md_files = []
@@ -248,21 +283,19 @@ def index_directory(root: str) -> IndexReport:
             report.errors.append(f"{path}: {exc}")
             continue
 
-        old_points = _existing_points(client, collection, path)
-        old_hashes = {
-            p.payload.get("metadata", {}).get("file_hash")
-            for p in old_points
-            if isinstance(p.payload, dict)
-        }
-
-        if old_points and file_hash in old_hashes:
+        state = snapshot.get(normalized)
+        if state is None:
+            # Нормализуем пути снапшота: Qdrant хранит путь как в payload.
+            state = snapshot.get(path)
+        if state is not None and state.file_hash == file_hash:
             report.skipped_files += 1
-            continue
+            continue  # без обращений к Qdrant
 
-        if old_points:
+        if state is not None and state.point_ids:
+            # Изменился: удаляем все старые точки файла одним вызовом delete.
             client.delete(
                 collection_name=collection,
-                points_selector=FilterSelector(filter=_path_filter(path)),
+                points_selector=PointIdsList(points=state.point_ids),
             )
 
         try:
@@ -272,33 +305,50 @@ def index_directory(root: str) -> IndexReport:
             continue
         report.indexed_files += 1
 
-    # Файлы, исчезнувшие из каталога: удаляем их точки из Qdrant.
-    for stale_path in _stored_paths(client, collection):
-        if stale_path not in seen_paths:
-            delete_file(stale_path)
-            report.deleted_files += 1
+    # 4. Пропавшие файлы: сравнение множеств (снапшот-пути минус пройденные).
+    stored_paths = set(snapshot)
+    for stale_path in sorted(stored_paths - seen_paths):
+        client.delete(
+            collection_name=collection,
+            points_selector=PointIdsList(points=snapshot[stale_path].point_ids),
+        )
+        report.deleted_files += 1
 
     return report
 
 
-def _stored_paths(client: QdrantClient, collection: str) -> List[str]:
-    """Все уникальные metadata.path, сохранённые в коллекции."""
-    paths = set()
+def _collection_snapshot(client: QdrantClient, collection: str) -> Dict[str, FileState]:
+    """path -> FileState(file_hash, point_ids) одним пагинированным scroll.
+
+    Вектор не читается, payload выборочный (`metadata`), чтобы не тянуть
+    `embedding` (payload-схема ADR-002 не меняется).
+    """
+    snapshot: Dict[str, FileState] = {}
     offset = None
     while True:
         points, offset = client.scroll(
             collection_name=collection,
-            limit=256,
+            limit=SCROLL_PAGE_SIZE,
             offset=offset,
+            with_payload=["metadata"],
+            with_vectors=False,
         )
         for p in points:
-            if isinstance(p.payload, dict):
-                stored = p.payload.get("metadata", {}).get("path")
-                if stored:
-                    paths.add(stored)
+            payload = p.payload if isinstance(p.payload, dict) else {}
+            meta = payload.get("metadata", {})
+            if not isinstance(meta, dict):
+                meta = {}
+            stored_path = meta.get("path")
+            if not stored_path:
+                continue
+            state = snapshot.setdefault(stored_path, FileState(file_hash=None))
+            state.point_ids.append(p.id)
+            file_hash = meta.get("file_hash")
+            if state.file_hash is None and file_hash:
+                state.file_hash = file_hash
         if offset is None:
             break
-    return sorted(paths)
+    return snapshot
 
 
 def delete_file(path: str) -> int:
